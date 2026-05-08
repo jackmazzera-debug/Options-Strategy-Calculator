@@ -1,0 +1,33 @@
+What is still wrong
+
+Mixed-expiration generic payoff is still being computed
+server/services/compute.py still does:
+grid = compute_payoff_grid(...)
+metrics = compute_key_metrics(...)
+unconditionally, before any mixed-expiration gating.
+So the app still builds a single expiration payoff grid and generic max gain / max loss / breakeven metrics even when expirations differ.
+That is still mathematically invalid for mixed-expiration structures.
+Mixed-expiration collar-like structures are still misclassified
+server/services/pricing.py classifies a short-call plus long-put package as Collar or Partial Collar based only on coverage.
+It does not require the put and call to share the same expiration.
+Example: long Jun 90 put plus short Sep 110 call on the same stock is still labeled Collar, even though it is mixed-expiration and path-dependent.
+Only probability zones were gated, not the invalid payoff machinery
+server/services/compute.py correctly omits probability zones for mixed expirations.
+But it still returns generic grid, metrics, and scenario_analysis.
+So the app recognizes the mixed-expiration issue in one place, but still presents mathematically invalid outputs in the main ones.
+Sequential Covered Call UI is still wrong
+client/src/pages/OptionsTab.tsx suppresses the generic payoff chart only for Sequential Collar Overlay.
+It does not suppress it for Sequential Covered Call.
+So sequential covered calls still show a single expiration payoff chart in the UI even though that payoff is path-dependent.
+Sequential Covered Call backend data is not fully surfaced in the UI
+The backend now computes call_horizon_scenarios, call_horizon_grids, call_horizon_probabilities, etc.
+The UI does not render that call-specific horizon analysis.
+So the corrected backend work is partially stranded.
+Front-end zero-basis truthiness still exists
+Examples:
+client/src/pages/OptionsTab.tsx uses if (!spot || !shares || !costBasis) return []
+client/src/pages/OptionsTab.tsx hides G/L summary when cost_basis is 0
+client/src/pages/PositionsTab.tsx shows — instead of $0.00 for zero basis
+This is mostly a UI/display issue now, not a core backend math issue.
+
+Why the mixed-expiration issue is still material

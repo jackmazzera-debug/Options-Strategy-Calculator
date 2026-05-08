@@ -1,0 +1,550 @@
+Build a single user web app in Replit that generates client facing concentrated position materials for options overlays and VPF. Primary deliverable is a polished PDF plus optional CSV export. The app is stateless and must not persist PII. Only optional client name may be entered and is not stored beyond session.
+
+Tech stack
+
+Frontend: React + TypeScript, Vite, Tailwind, Recharts (or similar) for interactive charts, React Hook Form.
+
+Backend: Python FastAPI.
+
+PDF: ReportLab (vector charts via matplotlib saved as PNGs, embedded into PDF).
+
+Data: requests + caching layer.
+
+LLM: optional, only for narrative text around computed values. Must not create or alter numeric outputs.
+
+Core pages and navigation
+
+Tabs:
+
+Positions
+
+Options
+
+VPF
+
+Settings
+
+Global layout:
+
+Left side inputs, right side preview panel.
+
+Preview panel includes interactive payoff chart and a PDF preview (render PDF in browser) before download.
+
+Data policy
+
+No database persistence in v1.
+
+Session only storage in memory (browser state plus server session token).
+
+Do not log inputs containing client name.
+
+All exports generated on demand.
+
+Positions tab
+
+Inputs (manual, with override on anything):
+
+Ticker (string)
+
+Shares (int)
+
+Purchase date (date)
+
+Cost basis per share (float)
+Optional:
+
+Client name (string, optional, not persisted)
+
+Auto pull with overrides:
+
+Spot price
+
+Trailing 12 month dividend yield (computed as TTM dividends divided by current price)
+
+Sources and redundancy (soft fail):
+
+Primary: Yahoo Finance for spot, dividend yield, options chain and IV.
+
+Secondary: Stooq or Alpha Vantage (configurable keys) for spot and dividend yield if Yahoo fails.
+
+Tertiary: manual override and session cache.
+Treasury yield curve:
+
+Primary: US Treasury daily yield curve rates page.
+
+Secondary: FRED series for standard maturities.
+
+Tertiary: manual override and session cache.
+Behavior:
+
+Soft fail: show warning banner and allow manual entry, continue generation.
+
+Settings tab
+
+Global settings (editable, with defaults):
+
+Constructive sale downside protection threshold (default -7.5 percent)
+
+QCC warning ITM threshold (default 5 percent ITM)
+
+QCC warning DTE threshold (default 30 calendar days)
+
+Default price grid range (percent and absolute, user toggle)
+
+Default price grid step (percent step)
+
+Risk free rate override toggle and value
+
+Dividend yield override toggle and value
+
+Default tax rates for after tax summary (STCG, LTCG, state). Used only for a simple after tax summary.
+
+Methodology disclosure toggle (always on in v1)
+
+Options tab
+
+Multi leg custom builder with unlimited legs and multiple expirations.
+User selects legs by:
+
+Manual pick from chain (expiration, strike)
+
+Rule based suggestions that populate candidates, but user can override and edit any field.
+
+Option chain fields required:
+
+Expiration dates list
+
+Strikes
+
+Call and put last price
+
+Bid
+
+Ask
+
+Volume
+
+Open interest
+
+Implied volatility
+
+Leg fields stored in session:
+
+option_type: call or put
+
+side: long or short
+
+strike K
+
+expiration date T
+
+contracts N
+
+premium: chosen as mid by default, user editable
+
+IV sigma: from chain by default, user editable
+
+Contract coverage:
+
+Compute coverage_pct = (contracts * 100) / shares
+
+If not near 1.0, warn and display coverage percent prominently in exec summary.
+
+Modeling scope:
+
+Expiration payoff only for P and L curve and payoff table.
+
+Compute Greeks at valuation time using Black Scholes with continuous dividend yield.
+
+Use fully interpolated Treasury yield curve to match time to expiration.
+
+Early exercise risk:
+
+Quantitative risk score and probability proxy for American calls around dividends using dividend vs extrinsic logic.
+
+Display in appendix.
+
+1259 constructive sale warning:
+
+Warning if downside protection exceeds global threshold.
+
+QCC warning:
+
+Warning if strategy contains short call legs with ITM percent greater than threshold and DTE less than threshold.
+
+Outputs:
+
+PDF for options strategies.
+
+CSV export for payoff table and Greeks.
+
+PDF structure for Options
+Exec summary (1 to 3 pages):
+
+Underlying snapshot
+
+Key metrics table: net premium, max gain, max loss, breakeven, downside protection, effective sale price if called away
+
+Combined payoff chart (static)
+
+Compact leg summary table: type, long short, strike, expiry, quantity, IV
+
+Brief after tax impact summary (simple rates only)
+Appendix:
+
+Full payoff table across price grid with dollar and percent returns
+
+Greeks table per leg and aggregate
+
+Early exercise probability table and flags
+
+1259 warning section
+
+QCC warning section
+
+Yield curve plot used
+
+Data Sources and Methodology section with timestamps and disclosure of any overrides
+
+VPF tab
+
+Separate module and separate PDF output.
+Pulls only from Positions tab: ticker, shares, spot, basis, purchase date.
+Inputs (manual):
+
+Shares pledged
+
+Maturity date
+
+Forward percent (or upfront cash percent)
+
+Floor price or floor percent
+
+Cap price or cap percent
+
+Upfront cash received, if user wants to input directly instead of computed
+Outputs:
+
+Min and max shares delivered
+
+Upfront cash estimate
+
+Implied forward price math
+
+Tax timing narrative (qualitative)
+
+Optional payoff style diagram is allowed but keep it clean
+
+VPF PDF:
+
+Standalone, no linkage to options output.
+
+Same methodology appendix style.
+
+API design
+
+FastAPI endpoints:
+
+GET /api/quote?ticker=...
+
+GET /api/options?ticker=...
+
+GET /api/dividend?ticker=...
+
+GET /api/treasury_curve?date=...
+
+POST /api/options/compute (inputs: position, legs, settings) returns computed metrics, curves, tables, greeks, warnings, timestamps
+
+POST /api/options/pdf (same inputs) returns PDF
+
+POST /api/options/csv (same inputs) returns CSV
+
+POST /api/vpf/compute
+
+POST /api/vpf/pdf
+
+Caching:
+
+In memory cache with TTL for market data pulls, keyed by ticker and date.
+
+Session cache for last successful pulls.
+
+LLM integration
+
+Provide a switch in settings to enable narrative generation.
+
+LLM receives only computed values and strategy descriptors.
+
+Must return text only for executive summary narrative and risk tailoring.
+
+Never accept or output numbers from the LLM, only use computed values.
+
+Acceptance criteria
+
+Fully functional UI with preview.
+
+Multi leg strategies with multiple expirations.
+
+PDF generation and CSV export.
+
+Soft fail data pulls with backups and overrides.
+
+Balanced performance.
+
+Mathematical Formulas for the Modeling Engine
+Notation
+
+S: underlying spot price at valuation time
+
+K: strike price
+
+r(T): continuously compounded risk free rate matched to maturity T from interpolated curve
+
+q: continuous dividend yield (TTM dividend divided by S)
+
+sigma: implied volatility (annualized, decimal)
+
+T: time to expiration in years, day count Actual/365
+
+N(x): standard normal CDF
+
+phi(x): standard normal PDF
+
+Option contract multiplier: m = 100
+
+Shares held: Q
+
+Contracts for leg i: Ni
+
+Leg sign: si = +1 for long, si = -1 for short
+
+Type: call or put
+
+1) Black Scholes core quantities (with dividend yield)
+
+For each leg i:
+
+d1 = [ln(S / K) + (r - q + 0.5 sigma^2) T] / [sigma sqrt(T)]
+d2 = d1 - sigma sqrt(T)
+
+Call value:
+C = S e^(-qT) N(d1) - K e^(-rT) N(d2)
+
+Put value:
+P = K e^(-rT) N(-d2) - S e^(-qT) N(-d1)
+
+If market premium is pulled from chain, use it for payoff tables and metrics. Use Black Scholes for Greeks even if premium is market based.
+
+2) Greeks per share (Black Scholes)
+
+Call delta:
+Delta_call = e^(-qT) N(d1)
+
+Put delta:
+Delta_put = e^(-qT) (N(d1) - 1)
+
+Gamma (same for call and put):
+Gamma = e^(-qT) phi(d1) / [S sigma sqrt(T)]
+
+Vega (per 1.00 vol, not 1 percent):
+Vega = S e^(-qT) phi(d1) sqrt(T)
+
+Theta (continuous, per year). If you want per day, divide by 365.
+Call theta:
+Theta_call = - [S e^(-qT) phi(d1) sigma] / [2 sqrt(T)] - r K e^(-rT) N(d2) + q S e^(-qT) N(d1)
+
+Put theta:
+Theta_put = - [S e^(-qT) phi(d1) sigma] / [2 sqrt(T)] + r K e^(-rT) N(-d2) - q S e^(-qT) N(-d1)
+
+Convert Greeks to per contract:
+Delta_contract = Delta_per_share * m
+Gamma_contract = Gamma_per_share * m
+Vega_contract = Vega_per_share * m
+Theta_contract = Theta_per_share * m
+
+Apply position sign and contract count:
+Greek_i = si * Ni * Greek_contract
+
+Aggregate:
+Greek_total = sum_i Greek_i
+
+3) Expiration payoff for a single leg
+
+Let ST be underlying price at expiration.
+
+Call intrinsic at expiration:
+call_payoff_share(ST) = max(ST - K, 0)
+
+Put intrinsic at expiration:
+put_payoff_share(ST) = max(K - ST, 0)
+
+If premium is entered as price per share (option price), premium_cash = premium * m * Ni.
+
+Expiration P and L for leg i:
+PnL_i(ST) = si * Ni * m * [intrinsic(ST) - premium]
+
+If using mid price premium:
+premium = (bid + ask) / 2 by default.
+
+Total strategy P and L at expiration:
+PnL_strategy(ST) = sum_i PnL_i(ST)
+
+Underlying only P and L (relative to current spot or basis depending on choice):
+
+For strategy payoff visuals, typically compare to current spot:
+PnL_underlying(ST) = Q * (ST - S)
+
+If you want basis referenced values for tax sections, use:
+PnL_underlying_basis(ST) = Q * (ST - basis)
+
+4) Net premium
+
+NetPremium = sum_i [si * Ni * m * (-premium_i)]
+Because long legs pay premium (negative), short legs receive (positive).
+Equivalent:
+NetPremium = sum_i [(-si) * Ni * m * premium_i]
+
+5) Payoff grid
+
+User chooses range type:
+
+Percent range: ST in [S*(1 - a), S*(1 + b)]
+
+Absolute range: ST in [L, U]
+
+Step is percent based:
+ST_j = S * (1 + j * step_pct), where j spans integers to cover range.
+Allow asymmetric ranges.
+
+For each ST_j compute:
+
+PnL_strategy(ST_j) in dollars
+
+Percent return. Define denominator for percent return.
+Recommended for client clarity:
+PercentReturn(ST_j) = PnL_strategy(ST_j) / (Q * S)
+Use position market value as denominator.
+
+6) Key metrics for exec summary
+
+Compute on the grid:
+
+MaxGain = max_j PnL_strategy(ST_j)
+
+MaxLoss = min_j PnL_strategy(ST_j)
+
+Breakeven price:
+Find ST where PnL_strategy(ST) crosses 0.
+Use linear interpolation between nearest grid points around sign change.
+If multiple breakevens, report the one closest to S, and list others in appendix.
+
+Downside protection level:
+Define protection relative to current spot S for exec summary:
+Find smallest ST_down such that PnL_strategy(ST_down) = PnL_underlying(ST_down)
+This is the point where the strategy begins outperforming the unhedged underlying on the downside.
+If hard to compute, use a simpler client facing definition:
+DownsideProtectionPrice is the ST where strategy PnL equals underlying PnL minus net premium.
+Practical approximation:
+DownsideProtectionPrice = S - (NetPremium / Q)
+Then express percent protection:
+ProtectionPct = (S - DownsideProtectionPrice) / S
+
+Effective sale price if called away
+This applies if the strategy includes short calls that can cap upside.
+At expiration, if there is a single dominant short call cap with strike K_cap and net premium NetPremium:
+EffectiveSalePrice = K_cap + (NetPremium / Q)
+If multiple short calls, compute a scenario based effective sale price at high ST:
+Pick ST_high = top of grid, compute terminal value:
+TerminalValue = Q*S + PnL_strategy(ST_high)
+EffectiveSalePrice = TerminalValue / Q
+Then label as effective sale price at high outcomes.
+
+7) Market implied chance of finishing ITM
+
+For each leg, approximate probability of expiring ITM using risk neutral distribution:
+For a call:
+Prob_ITM_call = N(d2)
+For a put:
+Prob_ITM_put = N(-d2)
+
+For a short leg, interpret as probability of assignment proxy.
+For multi leg, you can compute per leg and optionally a weighted summary.
+If you need one strategy level proxy:
+Prob_any_short_call_ITM = 1 - product over short call legs of (1 - Prob_ITM_call_leg)
+
+8) Early exercise logic around dividends (American call proxy)
+
+This is a proxy, not a full American option model.
+
+Compute extrinsic value for a call leg:
+Extrinsic = CallMarketPrice - max(S - K, 0)
+
+Estimate next dividend amount using yield:
+Div_cash_per_share_next = (q * S) / n
+Where n is assumed number of dividends per year. If unknown, assume quarterly n = 4.
+
+Economic early exercise condition flag:
+EarlyExerciseFlag = 1 if [Div_cash_per_share_next > Extrinsic] and [S > K], else 0
+
+Probability proxy:
+
+Use delta as baseline probability of finishing ITM
+
+Increase weight when close to ex dividend date. With yield only and no schedule, approximate proximity as:
+ProximityFactor = clamp( (30 - DTE) / 30, 0, 1 )
+EarlyExerciseProbProxy = EarlyExerciseFlag * Prob_ITM_call * ProximityFactor
+
+Display as Low, Medium, High based on thresholds:
+
+Low: < 0.10
+
+Medium: 0.10 to 0.30
+
+High: > 0.30
+These thresholds can be constants in v1.
+
+9) 1259 constructive sale warning (rule in v1)
+
+Compute downside protection percent from current spot using any method above.
+If ProtectionPct >= abs(threshold_setting) then flag warning.
+Default threshold is 7.5 percent protection, configurable.
+
+10) QCC warning (simple v1)
+
+For each short call:
+
+ITM percent = max(0, (S - K)/S)
+
+DTE in days
+Warn if:
+ITM percent > ITM_threshold_setting AND DTE < DTE_threshold_setting
+
+11) After tax impact summary (simple B framework)
+
+Do not attempt full tax modeling.
+Use simple rates:
+
+Premium after tax:
+If net premium is positive, treat as ST by default unless user specifies otherwise.
+AfterTaxPremium = NetPremium * (1 - tax_rate_assumed)
+
+Effective sale price after tax can be presented as:
+AfterTaxEffectiveSalePrice = EffectiveSalePrice - (EstimatedTaxOnGain / Q)
+EstimatedTaxOnGain can be computed from basis and effective sale price:
+Gain = Q * (EffectiveSalePrice - basis)
+Tax = Gain * (LTCG or STCG based on holding period)
+This is simplified and should be clearly labeled as estimate.
+
+12) Precision and rounding
+
+Internal computations in float with rounding only at display:
+
+Internal: keep at least 1e-6
+
+Display:
+
+Dollars: round to nearest dollar
+
+Percents: one decimal is reasonable unless you prefer two
+
+Greeks: two decimals

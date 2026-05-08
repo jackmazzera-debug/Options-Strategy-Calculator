@@ -1,0 +1,203 @@
+Title: Fix critical math errors in options calculator for zero-basis, mixed-expiration, and sequential strategies
+
+What & Why
+
+The app is mathematically sound for standard same-expiration strategies, but there are several material issues that make parts of the calculator and client-facing output unreliable.
+
+Critical issues to fix:
+
+1) Zero cost basis is handled incorrectly
+A valid cost basis of 0 is currently being treated as falsy and replaced with spot price. This corrupts payoff, scenario analysis, max gain/loss, breakevens, sequential outputs, and any chart or metric computed from cost basis.
+
+Current anti-pattern to remove:
+basis = cost_basis if cost_basis and cost_basis > 0 else S
+
+A true zero basis must remain zero.
+
+2) Generic payoff grid is mathematically invalid for mixed-expiration strategies
+The app currently applies one terminal stock price to all legs regardless of expiration. That is only valid when all legs share the same expiration. For multi-expiration structures, including sequential collars and sequential covered calls, payoff is path-dependent and cannot be represented by a single standard expiration payoff curve.
+
+3) Sequential horizon math incorrectly compresses multiple same-expiration strikes into weighted-average synthetic legs
+The sequential engine says exact legs are the source of truth, but horizon calculations still use weighted-average strikes and IVs by layer. This is mathematically wrong when a layer contains multiple calls or puts at different strikes.
+
+4) PDF and UI currently present invalid generic payoff charts/tables for mixed-expiration strategies
+Client-facing outputs must not show mathematically invalid single-expiration payoff charts or payoff tables for sequential or mixed-expiration structures.
+
+5) Early exercise risk uses model extrinsic instead of actual premium-based extrinsic
+The early exercise check should use actual entered or market premium to estimate remaining extrinsic, not theoretical Black-Scholes value.
+
+Core requirement
+
+Preserve current correct behavior for same-expiration strategies, while fixing the above issues without degrading existing pricing, Greeks, tests, or UI responsiveness.
+
+Files likely impacted
+
+- server/services/pricing.py
+- server/services/compute.py
+- server/services/sequential_compute.py
+- server/services/pdf_generator.py
+- any strategy classification / UI files that decide when to show generic payoff charts
+- any scenario analysis / breakeven / summary metric helpers
+- related tests
+
+Detailed implementation requirements
+
+A. Fix zero-basis handling everywhere
+- Audit all places where cost basis is defaulted or coerced.
+- Replace any truthiness-based logic with explicit None / undefined checks.
+- A valid cost basis of 0 must remain 0.
+- Missing cost basis may still default to spot if that is the intended product behavior, but only when the value is actually absent, not when it equals zero.
+
+Use a pattern like:
+- if cost_basis is None: basis = S
+- else: basis = cost_basis
+
+Apply this consistently in:
+- payoff grid generation
+- scenario analysis
+- max gain / max loss calculations
+- breakevens
+- sequential horizon math
+- PDF summary metrics
+- charts that show P&L from cost basis
+
+B. Restrict generic payoff engine to same-expiration strategies only
+- Detect whether all option legs share the same expiration.
+- Only build and display the standard expiration payoff grid, payoff chart, payoff tables, and summary metrics when all legs share one expiration.
+- For mixed-expiration strategies, do not pretend there is a single true expiration payoff curve.
+
+Required behavior for mixed-expiration strategies:
+- Do not generate a standard single-expiration payoff grid from the full leg set.
+- Do not show generic max gain, max loss, or breakeven metrics that rely on a false single-expiration payoff curve.
+- Do not show the standard payoff chart in the UI.
+- Do not include the standard payoff chart or standard payoff scenario table in the PDF.
+
+Instead:
+- Show sequential or horizon-specific analysis only, using the actual structure and expirations.
+- Add a clear note in UI and PDF that mixed-expiration strategies are path-dependent and are therefore not represented by a single standard expiration payoff curve.
+
+C. Rewrite sequential horizon math to use exact legs, not weighted-average synthetic layer legs
+- Keep grouping by expiration for organizational purposes only.
+- For each expiration horizon, evaluate the actual leg set at that horizon.
+- For already-expired legs, use exact intrinsic value based on actual strike, side, type, contracts, and share multiplier.
+- For not-yet-expired legs, use Black-Scholes mark-to-market from actual remaining time, exact strike, exact volatility input, rate, dividend yield, and actual position sign.
+- Do not collapse multiple strikes into a weighted-average strike for valuation.
+- Do not collapse multiple IVs into a weighted-average IV for valuation if exact per-leg IVs are available.
+- Any layer summary fields may remain as display summaries only, but they must never drive core valuation math.
+
+D. Update strategy presentation rules in UI and PDF
+- Standard payoff chart and standard payoff scenario table are allowed only for same-expiration strategies.
+- Sequential Collar Overlay and Sequential Covered Call must both suppress the generic payoff chart.
+- More generally, this should be rule-based on expiration structure, not hardcoded to only one strategy label.
+- The PDF should render the appropriate analysis for each case:
+  - same-expiration strategies: standard payoff chart/table is allowed
+  - mixed-expiration strategies: horizon or sequential analysis only, plus explanatory note
+
+E. Fix early exercise risk math
+- Compute remaining extrinsic using actual premium or current market option value input where applicable.
+- Do not derive remaining extrinsic solely from theoretical Black-Scholes value when the app already has entered premium or market premium.
+- For short calls around ex-dividend dates, early exercise risk should be tied to actual remaining extrinsic relative to dividend, using the actual premium/value source available in the app.
+- Fall back to theoretical value only if no actual premium/current value exists.
+
+F. Preserve same-expiration correctness
+- Do not change correct Black-Scholes pricing, Greeks, premium sign conventions, or payoff plumbing for standard same-expiration strategies.
+- Existing same-expiration outputs should remain numerically consistent except where they were previously impacted by the zero-basis bug.
+
+Done looks like
+
+1) Zero basis works correctly everywhere
+Example:
+- spot = 100
+- shares = 1000
+- cost basis = 0
+- no options
+
+At spot:
+- stock P&L from basis must be 100,000
+- not 0
+
+With a covered call:
+- all payoff and summary outputs must reflect the true zero basis economics.
+
+2) Same-expiration strategies still work exactly
+- Covered call
+- Protective put
+- Collar
+- Partial collar
+- Partial covered call
+- Reverse collar
+
+These should still produce coherent payoff charts, breakevens, max gain/loss, and scenario tables.
+
+3) Mixed-expiration strategies no longer show false generic payoff curves
+Example:
+- 500-share June collar
+- 500-share September collar
+
+The UI and PDF must not show a single generic payoff curve or generic max gain/max loss/breakeven as though the whole position had one expiration.
+
+4) Sequential horizon analysis uses exact legs
+Example test case:
+- short 1 call strike 100 same expiry
+- short 1 call strike 120 same expiry
+- total 200 shares
+At stock price 110 after expiration:
+- true expired option payoff must be negative 1,000
+- not 0
+
+The sequential engine must match exact-leg math.
+
+5) Early exercise risk uses actual premium-based extrinsic when available
+- A short call near ex-dividend date should use real remaining extrinsic from actual premium/current value, not just theoretical model value.
+
+Testing requirements
+
+Add or update tests for at least the following:
+
+A. Zero basis regression tests
+- cost_basis = 0 with stock only
+- cost_basis = 0 with covered call
+- cost_basis = 0 with collar
+- cost_basis omitted vs cost_basis = 0 should produce different results when spot > 0
+
+B. Same-expiration regression tests
+- preserve current expected outputs for representative covered call / put / collar cases
+- put-call parity and finite-difference Greek sanity checks can remain if already present
+
+C. Mixed-expiration presentation tests
+- when multiple expirations exist, generic payoff grid is not produced
+- generic payoff chart is hidden in UI
+- PDF omits the invalid generic payoff section
+- explanatory note appears
+
+D. Sequential exact-leg valuation tests
+- multiple same-expiration strikes within one horizon are valued exactly
+- expired legs use intrinsic
+- live legs use MTM from exact remaining time and exact strikes
+- no weighted-average strike drives valuation math
+
+E. Early exercise tests
+- when actual premium/current option value exists, extrinsic uses that
+- theoretical fallback only happens when actual value is unavailable
+
+Guardrails
+
+- Do not “fix” this by fabricating a synthetic expiration for mixed-expiration structures.
+- Do not keep weighted-average strikes in any valuation path except optional display summaries.
+- Do not show client-facing summary metrics that imply certainty where the payoff is path-dependent.
+- Keep existing API shape where practical, but prioritize mathematical correctness over backward compatibility in invalid outputs.
+
+Implementation note
+
+Please make the expiration-structure logic generic:
+- all legs share one expiration -> standard payoff engine allowed
+- more than one expiration present -> path-dependent / mixed-expiration mode
+
+That will prevent future strategy types from accidentally reusing invalid charts.
+
+Deliverables
+
+1) Code changes implementing all fixes above
+2) Updated tests covering the new edge cases and regressions
+3) Brief summary of what changed and any UI/PDF sections intentionally hidden for mixed-expiration structures
+4) Confirmation that same-expiration standard strategy outputs remain correct

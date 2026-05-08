@@ -1,0 +1,50 @@
+This looks like the right remaining fix. The backend strike-grid issue appears resolved, but the stale computeResult / mixed-snapshot frontend issue still needs to be cleaned up.
+
+Please implement #5 as follows:
+
+1. Invalidate stale computeResult on all material edits
+- In OptionsTab.tsx, call setComputeResult(null) inside:
+  - addLeg()
+  - updateLeg()
+  - removeLeg()
+- In App.tsx, wrap setPosition with a handler that also calls setComputeResult(null), then pass that wrapped setter to PositionsTab instead of the raw setPosition
+- This should clear stale results on any position-field edit, including ticker, spot, shares, cost basis, dividend yield, and fetched quote/dividend updates
+
+2. Render the computed strategy chart from one coherent snapshot only
+- When computeResult exists, every strategy-chart input must come from computeResult only:
+  - grid = computeResult.grid
+  - legs = computeResult.legs
+  - strikes derived from computeResult.legs
+  - spot = computeResult.position.spot_price
+  - costBasis = computeResult.position.cost_basis
+  - shares = computeResult.position.shares
+- Do not use live draft legs or live position values anywhere in the computed strategy chart path
+
+3. Fix positionGrid memo
+- positionGrid should depend only on computeResult.grid and computeResult.position fields
+- It must not depend on live position.cost_basis or live position.shares
+
+4. Fix fallback behavior
+- displayGrid should fall back to underlyingGrid immediately once computeResult is null or computeResult.legs.length === 0
+- Gate the strategy chart render on computeResult existing and having legs
+- After clearing, the computed strategy result should disappear and the chart should revert to the live underlying-only payoff when sufficient position inputs exist
+
+Acceptance checks:
+1. Compute a strategy, then edit a strike without recomputing
+- result panel disappears
+- no stale strategy chart remains
+- chart falls back to underlying-only
+
+2. Compute a strategy, then add or remove a leg
+- result clears immediately
+- no residual kinks remain after all legs are deleted
+
+3. Compute a strategy, then change ticker / spot / shares / cost basis / dividend yield
+- result clears immediately
+- no mix of old grid with new breakpoints or new current-price marker
+
+4. Compute a strategy, then use Fetch Data after changing ticker
+- old result clears immediately
+- chart falls back appropriately for the new live position state
+
+Please implement exactly this and then confirm the updated files.

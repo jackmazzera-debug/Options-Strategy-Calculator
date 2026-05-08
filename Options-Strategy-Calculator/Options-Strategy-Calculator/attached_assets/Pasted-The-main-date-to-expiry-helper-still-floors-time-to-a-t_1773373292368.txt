@@ -1,0 +1,358 @@
+The main date-to-expiry helper still floors time to a tiny positive value instead of allowing true maturity.
+
+Current pattern appears to be:
+max(delta / 365.0, 1e-6)
+
+Why this is still wrong:
+Expired or same-day options should be able to reach T = 0.0.
+Using a tiny positive floor creates false residual time value and can distort:
+
+price at expiry,
+
+Greeks near expiry,
+
+probability metrics at expiry,
+
+same-day scenario outputs.
+
+Required fix:
+Change the time-to-expiry logic so that:
+
+if valuation datetime >= expiration datetime, return 0.0
+
+otherwise return the positive year fraction without forcing a minimum floor
+
+Implementation requirements:
+
+update year_fraction() or equivalent helper to allow exact zero
+
+review all pricing, Greek, payoff, and probability callers to ensure they handle T == 0 explicitly and safely
+
+do not rely on a tiny positive epsilon as a substitute for maturity logic
+
+Behavior required at T == 0:
+
+option value = intrinsic value exactly
+
+time value = 0
+
+probability outputs should reflect expiry state appropriately
+
+Greeks should either:
+
+use explicit maturity-safe logic, or
+
+be suppressed / set to null / labeled unsupported at expiry if not economically meaningful
+
+Acceptance examples:
+
+an expired OTM option prices at exactly 0
+
+an expired ITM call prices at exactly spot - strike
+
+a same-day option at the valuation cutoff does not show residual extrinsic value because of epsilon flooring
+
+Add explicit maturity-safe branching throughout the valuation pipeline
+
+Problem:
+Even if year_fraction() is fixed, there may still be downstream assumptions that expect strictly positive T.
+
+Required fix:
+Audit and update all logic that uses time to expiry, especially:
+
+Black-Scholes pricing
+
+probability of ITM / zone probabilities
+
+Greeks
+
+interim horizon valuation
+
+reporting summaries
+
+chart generation
+
+Implementation preference:
+Create a consistent maturity handler, for example:
+
+is_expired
+
+is_at_maturity
+
+price_at_maturity
+
+safe_greeks_at_maturity
+
+safe_probability_at_maturity
+
+Need explicit, documented rules rather than scattered conditionals.
+
+Clean up probability zone implementation so renormalization is unnecessary
+
+Problem:
+The probability model now uses a single reference volatility, which is much better, but the code still appears to renormalize the zone probabilities.
+
+Why this is undesirable:
+If the zones are derived from one coherent distribution and the partitions are defined correctly, the probabilities should already sum to 1 aside from tiny floating-point noise. Renormalization suggests the logic may still not be using exact mutually exclusive partitions.
+
+Required fix:
+Refactor probability zone calculations so they are derived from one internally consistent CDF partition.
+
+For example, if the zones are:
+
+below lower strike
+
+between lower and upper strike
+
+above upper strike
+
+Then compute them directly as:
+
+P(S <= K1)
+
+P(K1 < S < K2)
+
+P(S >= K2)
+
+using one consistent horizon distribution and one reference volatility.
+
+Requirements:
+
+remove renormalization unless it is only a very small numerical cleanup with a documented tolerance
+
+if you keep any normalization step, document exactly why it is needed and cap it to numerical-noise handling only
+
+ensure zones are mutually exclusive and exhaustive by construction
+
+Acceptance standard:
+
+raw computed probabilities should sum to 1 within a very tight tolerance before any cleanup
+
+any final cleanup should be numerical only, not structural
+
+Review and tighten same-day / expired-leg handling in sequential and horizon analytics
+
+Problem:
+Even with the main maturity fix, horizon engines often hide subtle date-boundary bugs, especially when some legs are expired and later legs remain live.
+
+Required fix:
+Re-audit sequential and horizon logic so that at each horizon:
+
+expired legs contribute realized intrinsic / exercise value only
+
+live later-dated legs contribute MTM value only
+
+no expired leg retains residual time value
+
+no live leg is accidentally treated as expired because of date rounding
+
+same-day horizon behavior is deterministic and documented
+
+Please specifically review:
+
+_compute_horizon_options_value
+
+_compute_call_horizon_options_value
+
+compute_horizon_scenario
+
+compute_horizon_grid
+
+compute_call_horizon_scenario
+
+compute_call_horizon_grid
+
+Need confirmation that the horizon engine behaves correctly when:
+
+horizon equals first expiry exactly
+
+horizon is after first expiry but before second expiry
+
+horizon equals final expiry exactly
+
+Deprecate or relabel misleading aggregate uncovered-share metric
+
+Problem:
+Directional coverage metrics were added, which is good, but the legacy uncovered_shares metric still appears to remain in the model and may still be shown or consumed.
+
+Why this is misleading:
+For asymmetric structures, a single uncovered-share number can conceal the fact that upside and downside exposure differ.
+
+Required fix:
+Do one of the following:
+Option A, preferred:
+Remove uncovered_shares from user-facing reporting and use only:
+
+shares covered by calls
+
+shares protected by puts
+
+full collar coverage
+
+upside-open shares
+
+downside-unprotected shares
+
+Option B:
+Keep uncovered_shares only as an internal compatibility field, but:
+
+do not show it in the UI unless clearly labeled
+
+label it as a simplified summary metric
+
+do not let it override directional metrics in any report or summary
+
+Need a pass through any frontend summary cards, tables, exports, and chart annotations to ensure the correct metric is shown.
+
+Remove hard dependency failures from the test path
+
+Problem:
+The compute pipeline still appears to hard-import yfinance at module load through market data code, causing test failures unrelated to math.
+
+Why this matters:
+A calculator cannot be treated as validated if the full compute path cannot be tested cleanly in a controlled environment.
+
+Required fix:
+Decouple external market-data imports from the core valuation engine.
+
+Preferred approaches:
+
+lazy import yfinance only inside market-data fetch functions
+
+isolate all external data access behind a service boundary
+
+ensure pure compute modules can be imported and tested without requiring yfinance
+
+Requirements:
+
+core pricing and compute tests must run in an offline environment
+
+no valuation unit test should fail because optional market-data packages are missing
+
+external data fetch tests, if any, should be isolated separately
+
+Acceptance standard:
+
+full math test suite passes without needing external market data
+
+compute modules import cleanly in the test environment
+
+Revisit average-T / average-rate / average-IV shortcuts in summary probability logic
+
+Problem:
+Some non-sequential probability or summary logic still appears to rely on average T, average r, and average IV.
+
+Why this can still be weak:
+That is only truly defensible when all relevant legs share the same expiration and the probability statement refers to one clearly defined horizon. Otherwise it can create a false sense of precision.
+
+Required fix:
+Audit every place this shortcut is used and enforce one of the following:
+
+only allow it when all legs share one expiration and one horizon
+
+otherwise suppress the metric and state it is unsupported for the structure
+
+or refactor to a horizon-specific probability engine tied to one explicit valuation horizon
+
+Need explicit validation:
+If the structure does not support a mathematically coherent single-horizon probability summary, do not compute one.
+
+Testing required
+
+Please add or update tests for the following.
+
+Maturity / boundary tests
+
+expired call exact intrinsic value
+
+expired put exact intrinsic value
+
+same-day ITM / ATM / OTM cases
+
+no residual extrinsic value at T = 0
+
+maturity-safe Greeks behavior
+
+maturity-safe probability behavior
+
+Sequential horizon tests
+
+first horizon exactly equals first expiration
+
+second horizon exactly equals final expiration
+
+expired first leg has no time value after first expiry
+
+later live leg retains MTM before its own expiry
+
+same-day horizon boundary for multi-layer structures
+
+Probability tests
+
+zone probabilities derived from one coherent sigma
+
+raw probabilities sum to 1 within tight tolerance before any cleanup
+
+no structural renormalization needed
+
+edge cases with very low vol, high vol, deep ITM, deep OTM
+
+Reporting tests
+
+UI/report uses directional coverage metrics rather than simplified uncovered shares where appropriate
+
+unsupported metrics are suppressed rather than estimated
+
+summary cards reconcile with backend calculations after maturity fix
+
+Dependency / import tests
+
+core compute modules import without yfinance
+
+offline unit tests pass without market-data package access
+
+Requested deliverables
+
+Please provide:
+
+A summary of each remaining issue and how it was resolved.
+
+A note confirming T = 0 is now supported throughout the pipeline.
+
+A list of any outputs intentionally suppressed at maturity or for unsupported structures.
+
+A note on whether probability renormalization was removed, and if not, why.
+
+A test summary showing all core math tests pass offline.
+
+A note identifying any user-visible output changes caused by the maturity fix.
+
+Implementation preferences
+
+Prefer explicit maturity logic over epsilon hacks.
+
+Prefer suppressing unsupported metrics over approximate placeholders.
+
+Keep the core compute engine import-safe and testable offline.
+
+Centralize boundary handling so charts, summaries, and backend calculations all behave the same way.
+
+Document all sign conventions and maturity conventions in code comments where relevant.
+
+Acceptance standard
+
+I want to be able to trust that:
+
+options truly reach maturity in the math engine,
+
+expired legs do not retain fake time value,
+
+horizon analytics handle exact boundary dates correctly,
+
+probability outputs are coherent and not cosmetically normalized,
+
+user-facing exposure metrics are not misleading,
+
+the full compute pipeline is testable without external dependency failures.
+
+Do not focus on cosmetic UI changes until these remaining math and reliability issues are fixed.

@@ -1,0 +1,332 @@
+I need you to refactor and correct the math and logic in this options overlay analyzer. Priority order is: 1) math correctness, 2) stability, 3) only then feature additions. Do not change the UI materially until the computation layer is fixed. Treat this as a decision-grade financial math cleanup.
+
+PRIMARY GOAL
+Make the engine economically correct for:
+1. full covered calls
+2. partial covered calls
+3. full protective puts
+4. partial protective puts
+5. full collars
+6. partial collars
+7. sequential covered call programs
+8. sequential collar programs
+9. mixed custom strategies
+
+CORE REQUIREMENTS
+
+1. REWRITE METRIC COMPUTATION TO USE ACTUAL PAYOFFS, NOT HEURISTICS
+The current compute_key_metrics logic relies too much on label-driven assumptions like "if collar then all shares are floored/capped". That breaks partial structures.
+
+Replace the current heuristic logic with a payoff-driven approach:
+- derive metrics from the actual terminal payoff function
+- compute total terminal value / total P&L across a dense grid plus all kink points
+- do not assume that the presence of long puts means all shares are protected
+- do not assume that the presence of short calls means all shares are capped
+- separate:
+  - shares covered by short calls
+  - shares protected by long puts
+  - uncovered shares
+
+Suggested implementation:
+- create a helper like:
+  - compute_terminal_pnl(ST, S, shares, cost_basis, legs)
+  - compute_terminal_value(ST, shares, legs, net_premium)
+- create a helper that generates economically relevant evaluation points:
+  - all strikes
+  - 0.01
+  - current spot
+  - far downside, e.g. max(0.01, 0.25 * S)
+  - far upside, e.g. max(2 * S, max_strike * 1.5 if strikes exist)
+  - small neighborhoods around strikes, e.g. strike +/- epsilon
+- compute:
+  - max_gain_from_basis
+  - max_loss_from_basis
+  - min_ending_value
+  - max_ending_value
+  - breakevens
+from the actual payoff profile, not hardcoded strategy assumptions
+
+2. FIX PARTIAL STRATEGY ECONOMICS
+The current code materially overstates protection/capping for partial structures.
+
+Required corrections:
+- partial collar:
+  - only put-covered shares get downside floor
+  - only call-covered shares get upside cap
+  - uncovered shares must continue to behave like stock
+- partial covered call:
+  - upside remains uncapped on uncovered shares
+  - max gain must not be shown as fully capped unless call coverage = 100%
+- partial protective put:
+  - only protected shares benefit from the floor
+  - unprotected shares retain full downside
+
+Add explicit coverage metrics to results:
+- call_covered_shares
+- put_protected_shares
+- uncovered_shares
+- call_coverage_ratio
+- put_coverage_ratio
+
+Use those in both metrics and PDF text.
+
+3. FIX UNLIMITED UPSIDE / DOWNSIDE FLAGS
+Current logic is too simplistic.
+
+Replace:
+- upside_unlimited
+- downside_unlimited
+with payoff-slope-based or coverage-aware logic.
+
+Recommended rules:
+- upside is unlimited if terminal P&L slope for sufficiently high ST is positive
+- downside is unlimited if terminal P&L slope for sufficiently low ST is negative and not fully floored
+For stock overlays, this can also be computed analytically:
+- high-price slope = shares minus short call covered shares plus long call covered shares
+- low-price slope = shares minus long put protected shares plus short put covered shares
+But if using general strategy support, compute from payoff behavior numerically.
+
+4. FIX BREAKEVEN CALCULATION
+Current find_breakevens only works off the grid and may miss roots.
+
+Improve it:
+- evaluate on a denser payoff grid
+- include strikes and neighboring points
+- preserve multiple breakevens if they exist
+- only label "not a single point" if the payoff truly stays above/below zero over a band, not merely because it is a collar
+
+5. FIX PROBABILITY LOGIC FOR MIXED EXPIRATIONS
+Current compute_probability_zones uses average T, average r, average IV across mixed-expiry legs. That is not mathematically coherent.
+
+Required behavior:
+- for single-expiry strategies: keep probability zone output
+- for mixed-expiry non-sequential custom strategies:
+  - either disable aggregate probability zones entirely
+  - or show a clearly labeled approximation field, not a precise probability analysis
+- for sequential programs:
+  - keep horizon-specific probabilities only
+  - do not present one blended aggregate terminal distribution across multiple expiries unless mathematically justified
+
+Preferred implementation:
+- if there is more than one unique expiration in base strategy analysis:
+  - return probability_zones = []
+  - add a note like "Probability zone analysis omitted for mixed-expiration structures; see horizon-specific probability tables instead."
+
+6. FIX ZERO-VOL / EXPIRED LEG HANDLING
+Current black_scholes_d1_d2 returns (0,0) when T <= 0 or sigma <= 0, which causes bogus 50% probabilities and invalid Greeks.
+
+Required fixes:
+- for T <= 0:
+  - option value should equal intrinsic
+  - delta at expiry should be handled carefully or omitted
+  - gamma, vega should be 0
+  - theta should be 0
+  - probability ITM should be based on intrinsic state, not cdf(0)
+- for sigma <= 0:
+  - reject the Greek/probability calculation or use deterministic terminal logic if appropriate
+  - do not silently return d1 = d2 = 0
+- update:
+  - bs_call
+  - bs_put
+  - greeks
+  - prob_itm
+  - implied_vol guardrails
+
+Example direction:
+- in bs_call / bs_put:
+  if T <= 0: return intrinsic
+- in prob_itm:
+  if T <= 0: return 1.0 if intrinsic ITM else 0.0
+  if sigma <= 0: compute deterministic forward-based result if desired, or return None
+- in greeks:
+  if T <= 0 or sigma <= 0: return safe values without division by zero
+
+7. FIX EARLY EXERCISE RISK LOGIC
+Current early_exercise_risk uses user-entered premium as if it were current extrinsic value.
+
+That is wrong unless premium is explicitly current market option value.
+
+Required change:
+- compute current option theoretical value using current S, K, r, q, sigma, T
+- compute current intrinsic = max(S-K,0) for calls
+- current extrinsic = theoretical_value - intrinsic
+- use that extrinsic in the dividend comparison
+- if you have bid/ask or mark available in current data, use mark instead of theoretical value
+- if not, theoretical value is better than historical fill premium for early exercise logic
+
+8. FIX SEQUENTIAL PROGRAM MODEL DEFINITION
+The current sequential logic assumes covered shares across expirations are additive and cannot exceed total shares. That only supports disjoint tranches, not a rolling program on the same shares.
+
+You need to choose and implement ONE of these two models explicitly:
+
+MODEL A: DISJOINT TRANCHES
+- each layer applies to a different subset of shares
+- total covered shares across all expirations cannot exceed total shares
+- keep the current additive share logic, but explicitly rename/document this as "staggered tranche overlay"
+- validation should fail early if over-allocated
+
+MODEL B: ROLLING PROGRAM ON SAME SHARES
+- the same shares can be overlaid at multiple expirations, because only one layer is active at a given horizon
+- total covered shares across expirations may exceed total shares
+- horizon analysis must only consider layers live at that horizon
+- coverage rolloff/path logic must be redesigned accordingly
+
+I want you to implement the model that is most consistent with the current UI and documentation. If the current UI implies rolling programs, then implement MODEL B. If not, at minimum document MODEL A clearly and rename the output labels to avoid misleading users.
+
+9. FIX PARSE / VALIDATION FOR SEQUENTIAL LAYERS
+Current parse_layers uses weighted average strikes/premiums and min(call_contracts, put_contracts), which can hide mismatches.
+
+Required improvements:
+- validate that each sequential collar layer has properly paired call and put coverage at the same expiration
+- do not silently truncate with min(total_call_contracts, total_put_contracts) without surfacing it clearly
+- if contract counts mismatch:
+  - either fail validation
+  - or split matched and unmatched residual legs explicitly
+- weighted-average strikes are only acceptable if there are multiple strikes at the same expiry and you are intentionally compressing them into a synthetic layer
+- otherwise preserve exact legs
+
+Preferred approach:
+- keep exact legs as source of truth
+- build summary layers only for reporting
+- do not use summary-layer compression as the economic engine for P&L if it loses important structure
+
+10. FIX CSV EXPORT BUG
+The backend CSV route references g["pct_return"], but compute_payoff_grid does not provide pct_return.
+
+Do one of the following:
+- add pct_return to grid generation
+  - define clearly whether pct_return is based on cost basis, current value, or strategy capital
+- or remove pct_return from CSV export
+
+If adding it, use:
+- pct_return_from_basis = combined_pnl / (cost_basis * shares) if denominator > 0
+and label it clearly.
+
+11. ADD STRICT INPUT VALIDATION
+Strengthen schema validation.
+
+Use:
+- option_type: Literal["call", "put"]
+- side: Literal["long", "short"]
+- shares > 0 for long stock overlay workflows
+- contracts > 0
+- strike > 0
+- premium >= 0
+- iv >= 0
+- cost_basis >= 0
+- spot_price > 0 when supplied
+- qcc_dte_threshold >= 0
+
+Reject malformed inputs before compute runs.
+
+12. ADD TESTS BEFORE MORE FEATURES
+Create tests for the following exact scenarios:
+
+A. full covered call
+- 1000 shares, basis 100, short 10 calls strike 110, premium 3
+- verify:
+  - max upside = (110 - 100)*1000 + 3000
+  - downside behaves like stock plus premium
+  - upside_unlimited = false
+
+B. partial covered call
+- 1000 shares, basis 100, short 5 calls strike 110, premium 3
+- verify:
+  - upside above 110 still increases because 500 shares are uncovered
+  - upside_unlimited = true
+
+C. full protective put
+- 1000 shares, basis 100, long 10 puts strike 90, premium 2
+- verify floor is correct
+
+D. partial protective put
+- 1000 shares, basis 100, long 5 puts strike 90, premium 2
+- verify only 500 shares are protected
+
+E. full collar
+- 1000 shares, long 10 puts 90, short 10 calls 110
+- verify floor and cap are correct
+
+F. partial collar
+- 1000 shares, long 5 puts 90, short 5 calls 110
+- verify:
+  - downside is not fully floored
+  - upside is not fully capped
+  - min/max P&L differ materially from full collar
+
+G. mixed-expiration strategy
+- one 30-day short call and one 90-day long put
+- verify aggregate probability zones are omitted or clearly flagged approximate
+
+H. zero sigma / expired option handling
+- verify no divide-by-zero
+- verify probability is not incorrectly 50%
+
+13. PDF / REPORTING CHANGES
+After fixing compute logic, update PDF labels and notes:
+- show actual call coverage ratio and put protection ratio
+- do not call a partial collar's floor/cap a full floor/cap
+- if mixed expirations, replace probability section with a note
+- if strategy is partial, report:
+  - protected shares
+  - capped shares
+  - uncapped / unprotected shares
+
+14. IMPLEMENTATION GUIDANCE
+Suggested functions to add/refactor:
+
+In pricing.py or a dedicated analytics module:
+- compute_terminal_components(ST, shares, cost_basis, legs)
+  returns:
+  {
+    stock_pnl,
+    option_intrinsic_payoff,
+    net_premium,
+    combined_pnl,
+    terminal_value
+  }
+
+- get_relevant_price_points(S, legs)
+  includes:
+  [0.01, 0.25*S, S, 2*S, all strikes, strike +/- epsilon]
+
+- compute_payoff_profile_metrics(S, shares, cost_basis, legs)
+  returns:
+  {
+    max_gain_from_basis,
+    max_loss_from_basis,
+    min_ending_value,
+    max_ending_value,
+    breakevens,
+    upside_unlimited,
+    downside_unlimited,
+    call_covered_shares,
+    put_protected_shares,
+    uncovered_shares,
+    call_coverage_ratio,
+    put_coverage_ratio
+  }
+
+- safe_prob_itm(...)
+- safe_greeks(...)
+
+15. DO NOT DO THESE THINGS
+- do not just patch the displayed labels while keeping the flawed underlying metric assumptions
+- do not keep aggregate mixed-expiry probability math based on averaged T/IV/r and present it as rigorous
+- do not silently compress mismatched sequential layers into a weighted average without a validation warning
+- do not preserve known-wrong partial collar / partial covered call max gain/loss logic
+
+DELIVERABLES
+1. refactored compute layer
+2. corrected metrics for full and partial overlays
+3. corrected probability handling
+4. corrected early exercise logic
+5. corrected CSV export
+6. stronger validation
+7. unit tests for the listed scenarios
+8. concise summary of what changed and why
+
+When finished, provide:
+- a list of files changed
+- a list of logic bugs fixed
+- a short explanation of any assumptions you had to make about sequential program modeling

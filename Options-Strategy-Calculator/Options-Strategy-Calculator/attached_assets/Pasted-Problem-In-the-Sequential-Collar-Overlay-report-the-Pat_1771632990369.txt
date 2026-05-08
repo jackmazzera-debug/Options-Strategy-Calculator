@@ -1,0 +1,84 @@
+Problem
+In the Sequential Collar Overlay report, the Path Summary at earliest expiration (T1) incorrectly shows “Shares After = 100,000” in all price zones. Under standard physical settlement, assignment or put exercise reduces shares by the number of shares covered by the expiring layer. This is a mechanics error and must be fixed.
+
+Required fix
+Update the Path Summary generator to compute “Shares After” by zone using the shares covered by layers expiring at T1.
+
+Definitions
+
+total_shares = underlying shares held
+
+T1 = earliest expiration date
+
+expiring_layers_T1 = all layers with expiry == T1
+
+covered_T1 = sum(layer.shares_covered for layer in expiring_layers_T1)
+
+Assumption (default)
+Use physical settlement with no repurchase:
+
+If call is ITM at T1, covered shares are called away.
+
+If put is ITM at T1, investor exercises put for covered shares.
+If you want to assume “no exercise” or “repurchase after assignment,” that must be explicitly labeled, not implied.
+
+Implementation steps
+
+Compute covered_T1
+
+covered_T1 = sum(shares_covered for layers with expiry == T1)
+
+Hard assert 0 <= covered_T1 <= total_shares
+
+Compute shares_after for each zone
+Zone 1: Below lowest put strike among expiring_layers_T1
+
+event_text = “Put exercised on covered shares; shares protected at floor”
+
+shares_after = total_shares - covered_T1
+
+Zone 2: Between put strike and call strike range at T1
+
+event_text = “Options expire worthless; shares retained”
+
+shares_after = total_shares
+
+Zone 3: Above highest call strike among expiring_layers_T1
+
+event_text = “Call assigned on covered shares; upside capped at call strike”
+
+shares_after = total_shares - covered_T1
+
+Layers remaining and floor cap remaining
+This part is already correct conceptually:
+
+remaining_layers = layers with expiry > T1
+
+floor_cap_remaining = min/max of remaining layers strikes
+Do not change except to ensure it still computes even when shares_after changes.
+
+Add an assumption note in the Path Summary header
+Add one line above the table:
+“Assumes physical settlement and no repurchase after assignment or put exercise.”
+
+Hard validation to prevent regressions
+Before rendering PDF, assert:
+If covered_T1 > 0:
+
+shares_after in Zone 1 must equal total_shares - covered_T1
+
+shares_after in Zone 3 must equal total_shares - covered_T1
+If not, hard fail PDF generation.
+
+Edge cases
+
+If there are multiple expiring layers at T1 with different strikes, use:
+
+Zone 1 threshold: min put strike at T1
+
+Zone 3 threshold: max call strike at T1
+
+If covered_T1 == 0, shares_after is always total_shares.
+
+Output change
+Only the Path Summary page changes: update the “Shares After” values and add the explicit assumption line. All other pages remain unchanged.

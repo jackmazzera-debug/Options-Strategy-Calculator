@@ -1,0 +1,146 @@
+TITLE: Fix Sequential Collar Overlay Path Summary + Formatting Corrections
+
+Issue
+The Sequential Collar Overlay report has correct scenario math, but the Path Summary at the earliest expiration is mechanically wrong and formatting has minor corruption in numeric cells. The Path Summary must reflect physical settlement mechanics and clearly separate hedged vs unhedged shares.
+
+This is a required structural correction.
+
+SECTION 1 — Path Summary Logic Fix (Mandatory)
+
+Assumption
+Use physical settlement with no repurchase.
+
+Definitions
+
+total_shares = underlying shares (100,000)
+
+layer1_shares = shares covered by Layer 1 (50,000)
+
+layer2_shares = shares covered by Layer 2 (50,000)
+
+Kp1, Kc1 = Layer 1 strikes
+
+Kp2, Kc2 = Layer 2 strikes
+
+At T1 (Layer 1 expiration), compute by zone:
+
+Zone A: ST < Kp1 (Below floor)
+
+Layer 1 put exercised on covered shares
+
+Shares Remaining After T1 = total_shares − layer1_shares
+
+Shares Still Hedged = min(Shares Remaining After T1, layer2_shares)
+
+Shares Unhedged = Shares Remaining After T1 − Shares Still Hedged
+
+Remaining Hedge Range = $Kp2 – $Kc2 for hedged shares
+
+Zone B: Kp1 ≤ ST ≤ Kc1 (Between strikes)
+
+Layer 1 expires worthless
+
+Shares Remaining After T1 = total_shares
+
+Shares Still Hedged = layer2_shares
+
+Shares Unhedged = total_shares − layer2_shares
+
+Remaining Hedge Range = $Kp2 – $Kc2 for hedged shares; None for unhedged shares
+
+Zone C: ST > Kc1 (Above cap)
+
+Layer 1 call assigned on covered shares
+
+Shares Remaining After T1 = total_shares − layer1_shares
+
+Shares Still Hedged = min(Shares Remaining After T1, layer2_shares)
+
+Shares Unhedged = Shares Remaining After T1 − Shares Still Hedged
+
+Remaining Hedge Range = $Kp2 – $Kc2 for hedged shares
+
+Required Output Table Columns
+
+Replace the current Path Summary table with these exact columns:
+
+Price Zone at T1
+
+T1 Layer Outcome
+
+Shares Remaining After T1
+
+Shares Still Hedged After T1
+
+Shares Unhedged After T1
+
+Remaining Hedge Range
+
+Hard Validation
+Fail PDF generation if:
+
+layer1_shares != contracts_layer1 × 100
+
+Shares Remaining After T1 is not total_shares − layer1_shares in Zones A and C
+
+Shares Remaining After T1 is not total_shares in Zone B
+
+SECTION 2 — Scenario Table Integrity (Keep Current Logic)
+
+Do not change scenario payoff math.
+
+Options Payoff must equal intrinsic value of layers expiring at that horizon only.
+
+Total P&L must equal:
+
+Stock P&L
+
+Premium Received
+
+Options Payoff
+
+Add or preserve the footnote:
+
+“Options Payoff includes intrinsic value of layers expiring on this date only; later layers are excluded at this horizon.”
+
+SECTION 3 — Formatting Corrections (Mandatory)
+
+Fix numeric rendering issues:
+
+Force fixed column widths for all tables.
+
+Right-align all numeric columns.
+
+Use tabular (monospaced) numerals.
+
+Apply thousands separators to all share and dollar fields.
+
+Prevent text wrapping inside numeric cells.
+
+Ensure no digit corruption (e.g., “flo1o0r0,000” artifacts).
+
+Shares must render as:
+50,000
+100,000
+
+Never wrapped or broken.
+
+Dollar values must render as:
+$661,500
+$21,725,000
+
+Never split across lines.
+
+SECTION 4 — Add Explicit Assumption Line
+
+Above the Path Summary table, insert:
+
+“Assumes physical settlement at expiration and no repurchase of assigned or exercised shares.”
+
+SECTION 5 — Strategy Label
+
+Ensure report header reads:
+
+Sequential Collar Overlay Analysis
+
+Not “Collar”.

@@ -1,0 +1,244 @@
+Scope
+Fix all material accuracy issues and standardize rounding so scenario tables, summary metrics, and leg tables reconcile. Implement hard validation checks that prevent PDF generation if inconsistencies exceed tolerance.
+
+Global rule changes (apply to all strategies)
+
+Use full precision internally, round only at final display
+
+Store S0, strikes, premiums, and cost basis in full precision floats.
+
+Compute all payoffs and P&L using full precision.
+
+Only round when rendering the PDF:
+
+prices to nearest dollar (or 2 decimals if you prefer)
+
+premiums per share to 2 decimals
+
+dollar P&L to nearest dollar
+
+Add a disclosure line in the methodology section for all strategies:
+“Displayed prices and premiums are rounded for readability. Calculations use full-precision inputs.”
+
+Standardize the contract multiplier and share coverage math
+
+Define CONTRACT_MULTIPLIER = 100.
+
+Define shares_covered = contracts * CONTRACT_MULTIPLIER.
+
+Hard assert shares_covered matches the intended coverage for each leg.
+
+Never allow both shares_covered and contracts to be specified independently without reconciliation.
+
+Standardize intrinsic payoff functions
+For any leg at expiration terminal price ST:
+
+Long call payoff = max(ST - K, 0) * shares_covered
+
+Short call payoff = -max(ST - K, 0) * shares_covered
+
+Long put payoff = max(K - ST, 0) * shares_covered
+
+Short put payoff = -max(K - ST, 0) * shares_covered
+
+Premium accounting
+
+Net premium dollars for a leg = premium_per_share * shares_covered * ( +1 for short, -1 for long ) if you want cashflow sign, OR compute separately and then sum. Pick one convention and use it consistently.
+
+Strategy P&L at expiration must equal premium_cashflow + intrinsic_payoff.
+
+Hard validation for every PDF
+Before rendering, compute all summary metrics from the same functions used in tables. Fail generation if:
+
+Any scenario row violates: total_pnl = stock_pnl + strategy_pnl within 1 dollar (single expiry strategies).
+
+Any sequential scenario row violates: total_pnl = stock_pnl + premium_received + options_payoff within 1 dollar.
+
+Summary min and max values do not match computed values within 1 dollar.
+
+Probabilities do not sum to 100.0% within 0.1% after rounding correction.
+
+Specific fixes by strategy
+
+A. Sequential Collar Overlay Analysis
+Problem
+Options Payoff at both horizons is overstated by 11,500 in multiple rows. This indicates incorrect shares_covered or intrinsic calculation.
+
+Required fixes
+
+Ensure shares_covered per layer equals the layer schedule shares
+
+For layer 1: contracts = 500 implies shares_covered = 50,000
+
+For layer 2: contracts = 500 implies shares_covered = 50,000
+Hard assert shares_covered_layer == layer_schedule_shares.
+
+Options Payoff on horizon pages must include only layers expiring at that horizon
+At earliest horizon T1:
+options_payoff = intrinsic_payoff(layer 1 call + layer 1 put)
+Do not include any intrinsic from layer 2.
+Do not include premiums inside options_payoff.
+
+At latest horizon Tlast:
+options_payoff = intrinsic_payoff(layer 2 call + layer 2 put)
+Do not include any intrinsic from layer 1.
+Do not include premiums inside options_payoff.
+
+Premium handling on sequential scenario pages
+Premium Received column is total_net_premium across all layers and must not be included elsewhere.
+Total P&L = stock_pnl + premium_received + options_payoff
+Stock P&L = (ST - CB) * total_shares
+Total P&L is from cost basis.
+
+Add a unit test that reproduces the example
+Given layer 1 put strike 220, shares_covered 50,000:
+At ST = 207, layer 1 put intrinsic must equal 650,000 exactly (before rounding).
+At ST = 333, layer 1 call intrinsic must equal -(333 - 320) * 50,000 = -650,000.
+If not, fail.
+
+B. Covered Call Analysis
+Problems
+
+Summary page has a duplicated label and incorrect value:
+“Max Total P&L” appears twice, one value is negative.
+
+Minor mismatch between displayed premium per share (23) and net premium dollars (2,277,000).
+
+Required fixes
+
+Replace the summary metrics block for covered call with correct fields
+
+Net Premium (dollars)
+
+Cap (Call Strike)
+
+Max Total P&L (From Cost Basis)
+
+Min Total P&L (From Cost Basis)
+
+Prob Called (Upside)
+
+Compute min and max correctly
+
+max_total_pnl = (Kc - CB) * shares + net_premium
+
+min_total_pnl = (0 - CB) * shares + net_premium (or use ST_min = 0)
+Display min_total_pnl, not a second max field.
+
+Premium display reconciliation
+In legs table, show premium_per_share using the actual premium_per_share implied by total premium:
+premium_per_share = net_premium / shares_covered
+Do not show a rounded value that implies a different total.
+
+C. Protective Put Analysis
+Status
+Logic is correct. Only rounding clarity needed.
+
+Required fixes
+
+Rename “Collar Summary Metrics” section heading to “Protective Put Summary Metrics”
+Currently it incorrectly says Collar Summary Metrics.
+
+Probability table bucket fix
+You currently show:
+Below 240
+240 - 240
+Above 240
+Replace with:
+Below 240
+At or Above 240
+Or:
+Below 240
+240 and Above
+Remove the meaningless 240 - 240 bucket.
+
+Display rounding disclosure is sufficient if internal precision causes small differences.
+
+D. Collar Analysis
+Problems
+Leg premiums shown as integers (29 and 24) do not reconcile with net premium 420,000.
+
+Required fixes
+
+Display premiums using full precision consistent with net premium
+Compute:
+call_premium_per_share_display = call_premium_dollars / shares_covered
+put_premium_per_share_display = put_premium_dollars / shares_covered
+Round to 2 decimals.
+Ensure:
+(net_premium_per_share_display * shares_covered) matches net premium within 1 dollar.
+
+Ensure strategy P&L rows match intrinsic + net premium
+At ST below put:
+strategy_pnl = net_premium + (Kp - ST) * shares
+At ST between strikes:
+strategy_pnl = net_premium
+At ST above call:
+strategy_pnl = net_premium - (ST - Kc) * shares
+
+Probability section must match summary probabilities exactly
+Prob_called = Prob(above call)
+Prob_put_ex = Prob(below put)
+Middle bucket = 1 - sum
+Use one function and reuse.
+
+Template correctness fixes (non math)
+
+Rename section headers
+
+Covered Call and Protective Put should not have “Collar Summary Metrics”. Use strategy specific headings.
+
+Chart legend text
+Several charts still say “Underlying + Collar” in legends for non collar strategies.
+Update legend dynamically based on strategy_type:
+
+Covered Call: “Underlying + Covered Call”
+
+Protective Put: “Underlying + Protective Put”
+
+Sequential: “Underlying + Sequential Overlay”
+
+Collar: “Underlying + Collar”
+
+Probability display rules
+For single strike strategies (covered call, protective put):
+Do not show a middle bucket of “K - K”.
+Use two buckets:
+
+Below strike
+
+Above strike
+Or:
+
+ITM probability
+
+OTM probability
+
+Implementation checklist
+
+Implement shared payoff engine functions for all strategies.
+
+Implement shared probability engine function.
+
+All PDFs must pass validation checks before rendering.
+
+Add a small debug log output for each report showing:
+
+shares, CB, S0
+
+strikes
+
+premiums per share and total
+
+computed min and max total P&L
+
+Deliverable
+After changes, regenerate the four PDFs and verify:
+
+Summary numbers match scenario tables and appendix tables
+
+No duplicated labels
+
+Premium per share and total premium reconcile within 1 dollar
+
+Sequential options payoff equals pure intrinsic of expiring layer only

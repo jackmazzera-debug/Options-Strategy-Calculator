@@ -1,0 +1,353 @@
+Create a separate strategy type and PDF template that is meaningfully different from a standard collar. The report must communicate time layering, share coverage by layer, and what remains after each expiration. Do not reuse the single expiry collar summary logic except where explicitly stated.
+
+Strategy identification and routing
+Add a new strategy type called:
+Sequential Collar Overlay
+
+Routing rule
+If the position contains 2 or more collar layers where:
+
+each layer is a paired short call and long put
+
+at least 2 layers have different expirations
+Then:
+strategy_type = "Sequential Collar Overlay"
+Use the sequential template. Do not label as Collar.
+
+Data model
+Represent layers as:
+Layer i:
+
+expiry_i
+
+shares_covered_i
+
+put_strike_i
+
+call_strike_i
+
+put_premium_per_share_i
+
+call_premium_per_share_i
+
+net_premium_per_share_i = call_premium - put_premium
+
+Standardize core definitions for sequential reporting
+Use these definitions everywhere.
+
+Given:
+
+total_shares = shares held
+
+cost_basis_per_share CB
+
+spot price S0
+
+For each layer i:
+
+layer_net_premium_i = net_premium_per_share_i * shares_covered_i
+Total net premium:
+
+total_net_premium = sum(layer_net_premium_i)
+
+At any horizon date t (must be one of the expirations):
+Define active layers as those with expiry >= t.
+Define expired layers as those with expiry < t.
+
+For payoff at expiration t (expiration only analysis):
+
+stock_value_t = ST * total_shares
+
+options_payoff_t = sum over layers that expire at t:
+[ -max(ST - call_strike_i, 0) + max(put_strike_i - ST, 0) ] * shares_covered_i
+
+ending_value_t = stock_value_t + total_net_premium + options_payoff_t
+
+total_pnl_t = ending_value_t - (CB * total_shares)
+
+Important
+Do not compute a single “final expiry payoff” and present it as the strategy. Sequential strategy requires horizon specific results.
+
+New PDF structure and page order
+Generate a 7 page PDF with these sections. Keep styling consistent with existing reports.
+
+Page 1: Position and Program Summary
+A. Underlying Position Details (same as current)
+
+ticker, total shares, position value, cost basis, dividend yield
+
+B. Program Summary Metrics (new, program level)
+
+Total Net Premium (sum across layers)
+
+Number of Layers
+
+Coverage Ratio = total covered shares across layers divided by total shares
+
+Earliest Expiration
+
+Latest Expiration
+
+Lowest Floor (min put strike across layers)
+
+Highest Floor (max put strike across layers)
+
+Highest Cap (max call strike across layers)
+
+Lowest Cap (min call strike across layers)
+
+C. Layer Schedule Table (new, required)
+Columns:
+
+Layer #
+
+Expiration
+
+Shares Covered
+
+Put Strike (Floor)
+
+Call Strike (Cap)
+
+Net Premium (dollars)
+
+Net Premium (per share)
+
+Put IV, Call IV
+
+Add the key sequential visual: Protection Ladder chart
+Page 2 must start with a new chart that replaces the standard payoff chart.
+
+Chart: Protection Ladder (Time vs Strike Bands)
+
+X axis: expiration dates (each layer expiry)
+
+Y axis: price level (same units as strikes, dollars)
+For each layer:
+
+Draw a vertical band from put strike to call strike at that expiration date
+
+Band width can be a fixed narrow width around each date
+Overlay:
+
+Horizontal dashed line at current spot S0
+Optional annotation:
+
+label each band with “floor to cap” and shares covered
+
+This chart is the primary differentiator and must always render.
+
+Add an exposure and coverage summary by expiration
+Page 2 below the ladder chart, add a table: Coverage After Each Expiration
+
+For each unique expiration date t in ascending order:
+Compute:
+
+shares_covered_expiring_t = sum shares_covered_i where expiry_i == t
+
+shares_remaining_hedged_after_t = sum shares_covered_i where expiry_i > t
+
+shares_unhedged_after_t = total_shares - shares_remaining_hedged_after_t
+
+Also compute floor and cap ranges still active after t:
+
+active_floor_min_after_t = min put strike among layers with expiry > t (if any)
+
+active_floor_max_after_t = max put strike among layers with expiry > t (if any)
+
+active_cap_min_after_t = min call strike among layers with expiry > t (if any)
+
+active_cap_max_after_t = max call strike among layers with expiry > t (if any)
+
+Table columns:
+
+Expiration Date
+
+Shares Expiring
+
+Shares Hedged After
+
+Shares Unhedged After
+
+Active Floor Range After
+
+Active Cap Range After
+
+If no layers remain after a date, show “None”.
+
+Replace single scenario analysis with horizon specific scenarios
+Create horizon scenario pages. At minimum:
+
+Earliest expiration (T1)
+
+Latest expiration (Tlast)
+
+Page 3: Scenario Analysis at Earliest Expiration (T1)
+Page 4: Scenario Analysis at Latest Expiration (Tlast)
+
+For each horizon page:
+Create scenario table with columns:
+
+Price (ST)
+
+Price Change vs S0
+
+Stock P&L (from cost basis) = (ST - CB) * total_shares
+
+Strategy P&L (layers expiring at this horizon only) = sum payoffs for layers with expiry == horizon + total_net_premium
+Important: For scenario tables, do not add time value. Keep expiration only.
+
+But separate premium handling so it is not double counted:
+Implementation rule for scenario pages:
+
+Show two strategy components:
+
+Premium Received To Date
+
+Payoff of layers expiring at horizon
+
+So table columns become:
+
+Stock P&L
+
+Premium Received (cumulative)
+
+Options Payoff at Horizon (only layers expiring at horizon)
+
+Total P&L at Horizon
+
+Premium cumulative rule:
+At T1: include total_net_premium for all layers, since premium is received upfront in this simplified view.
+If you prefer realism, add a toggle later. For now assume upfront receipt and disclose it.
+
+Strike markers
+Mark strikes relevant to that horizon with bullets.
+
+Charts on these pages
+Each horizon page must have a chart:
+Title: Total P&L at [Horizon Date] (From Cost Basis)
+Lines:
+
+Underlying Only
+
+Underlying + Sequential Overlay (at that horizon)
+
+Add a scenario tree summary that communicates path dependence
+Page 5: Path Summary (new)
+
+Build a 3 row table at earliest expiration T1:
+Rows:
+
+ST below the earliest put strike of layers expiring at T1
+
+ST between put and call strikes at T1
+
+ST above the call strike at T1
+
+For each row, show:
+
+What happens at T1 (assigned, put exercised, neither)
+
+Shares remaining after T1
+
+Which layers remain active after T1
+
+The floor and cap range remaining after T1
+
+This page is meant to explain the sequential concept in plain mechanics.
+
+Probability analysis must be horizon specific
+Page 6: Probability Analysis
+
+Compute terminal risk neutral probabilities separately for:
+
+earliest expiration T1
+
+latest expiration Tlast
+
+For each horizon:
+Use a bucket set based on strikes relevant at that horizon.
+For T1:
+Buckets should include:
+
+below min put strike among layers expiring at T1
+
+between strikes segments if multiple
+
+above max call strike among layers expiring at T1
+
+For Tlast:
+Buckets should include relevant strike breaks among layers expiring at Tlast.
+
+If there are too many strike breaks, limit to at most 4 buckets by merging interior zones.
+
+Display as two tables:
+Probability at T1
+Probability at Tlast
+
+Do not show a single probability table for the entire multi expiry program.
+
+Appendix: Keep legs and greeks, but group by layer
+Page 7: Appendix
+
+A. Strategy Legs grouped by layer with a layer header
+Layer 1: expiry date
+
+call leg
+
+put leg
+Layer 2: expiry date
+
+call leg
+
+put leg
+
+B. Greeks (Total Position Exposure)
+Compute greeks at valuation time across all open legs.
+Label clearly:
+Greeks are current exposure, not horizon specific.
+
+C. Methodology
+Add a sentence:
+“Sequential overlays are evaluated at multiple expirations. Charts labeled with a date reflect expiration only outcomes at that date.”
+
+Labeling changes required everywhere
+Replace all instances of:
+“Collar Analysis”
+with:
+“Sequential Collar Overlay Analysis”
+
+Replace:
+“AAPL — Collar”
+with:
+“AAPL — Sequential Collar Overlay”
+
+Any section title “Collar Summary Metrics” must become:
+“Program Summary Metrics”
+
+Any section “Strategy Payoff at Expiration” must specify the horizon:
+“Strategy Payoff at Earliest Expiration”
+and
+“Strategy Payoff at Latest Expiration”
+
+Validation checks to hard fail
+Before generating the PDF, assert:
+
+All layers have both a call and put with the same expiry.
+
+Sum of shares_covered_i can be less than or equal to total_shares. If greater, hard fail.
+
+total_net_premium equals sum of layer net premiums.
+
+For each scenario table row:
+Total P&L equals Stock P&L + Premium + Options Payoff within 1 dollar.
+
+All probability buckets for each horizon sum to 100.0% within 0.1%. Apply rounding residual to the middle bucket.
+
+Output constraints
+
+Keep the existing visual style, fonts, and colors.
+
+Do not include a single final expiration payoff chart as the primary view.
+
+The Protection Ladder chart and Coverage After Each Expiration table are mandatory and must appear on Page 2.

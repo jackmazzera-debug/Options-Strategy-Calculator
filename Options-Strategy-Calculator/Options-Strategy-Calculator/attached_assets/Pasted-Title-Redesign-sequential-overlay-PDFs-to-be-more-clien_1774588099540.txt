@@ -1,0 +1,221 @@
+Title: Redesign sequential overlay PDFs to be more client-ready, using the current ladder page as the model and removing the weak scenario-analysis pages
+
+What & Why
+
+The current sequential overlay PDF format is too workbook-like after the opening sections. The uploaded example makes this clear.
+
+What works in the current format:
+- The title / underlying details / summary metrics / layer schedule section works reasonably well
+- The ladder page is the strongest page in the document
+- Appendix material is acceptable as technical backup
+
+What does NOT work:
+- The “Scenario Analysis at Earliest Expiration” page is too dense and not decision-useful
+- The “Scenario Analysis at Latest Expiration” page is also too dense and largely repetitive
+- These pages feel like model output rather than a client proposal
+- The path summary concept is directionally better, but needs to be reframed in a more polished and client-readable way
+
+Primary objective
+
+Redesign the PDF for Sequential Covered Call first, and use the same design logic for Sequential Collar Overlay where appropriate.
+
+The goal is to make the document read like a client proposal explaining the staged program mechanics, not a raw scenario workbook.
+
+High-level design direction
+
+Preserve the current opening structure broadly:
+1. Title / subtitle / intro block
+2. Underlying Position Details
+3. Program Summary Metrics
+4. Layer or Call Schedule
+
+Then restructure the rest of the PDF around:
+5. Ladder chart first
+6. Program Evolution by Expiration
+7. Call-Away Map After First Expiration for sequential covered calls
+   or Protection / Disposition Map After First Expiration for sequential collars
+8. Compact probability section
+9. Appendix
+
+Explicitly remove:
+- the current earliest-expiration scenario analysis page
+- the current latest-expiration scenario analysis page
+- the corresponding large horizon payoff charts in the main body
+
+Do not replace them with another generic payoff table.
+
+Sequential Covered Call requirements
+
+This is the top priority.
+
+A. Put the Call Ladder chart first after the summary sections
+- This should be the anchor visual of the document
+- It should clearly show strike levels by expiration and shares covered in each layer
+- Improve spacing, labeling, and visual polish as needed
+- The point is to show the staggered upside caps across time
+
+B. Add a new “Program Evolution by Expiration” section
+Preferred title:
+Program Evolution by Expiration
+
+This should replace the current roll-off / after-expiration summary with a more client-facing table.
+
+Suggested columns:
+- Expiration
+- Shares expiring in that layer
+- Call strike
+- Premium collected for that layer
+- Cumulative premium collected
+- Shares still covered after that date
+- Shares uncovered after that date
+- Percent of original shares still covered
+- Remaining cap range after that date
+
+If all columns do not fit cleanly, prioritize:
+- Expiration
+- Shares expiring
+- Premium collected
+- Cumulative premium
+- Shares still covered
+- Shares uncovered
+- Remaining cap range
+
+The point is to show:
+- how premium is collected across layers
+- how covered exposure rolls off
+- how upside gradually reopens over time
+
+C. Add a new “Call-Away Map After First Expiration” section
+Preferred title:
+Call-Away Map After First Expiration
+
+This should replace the old scenario-analysis concept with a cleaner, more decision-useful table.
+
+Suggested columns:
+- Price zone at first expiration
+- First layer outcome
+- Shares called away
+- Shares remaining
+- Shares still covered by later calls
+- Shares now uncovered
+- Remaining cap range
+
+At minimum distinguish:
+- Below first strike
+- At or above first strike
+
+Optional if clean:
+- Near strike
+- Well above strike
+
+This section should explain, in plain English, how early call-away changes the remaining program.
+
+D. Keep the probability section, but make it compact
+- Retain probability analysis
+- Keep it concise and visually clean
+- Avoid large blocks of text
+- Focus on a few key price zones tied to the relevant strike levels
+- Keep it as supporting context, not the centerpiece
+
+E. Push technical material to appendix
+Keep or move the following to appendix:
+- full leg detail
+- Greeks
+- yield curve
+- methodology
+- QCC warning if applicable
+- any large payoff or scenario tables
+
+Sequential Collar Overlay requirements
+
+Use the same design language as above, adapted for collars.
+
+A. Keep the Protection Ladder concept
+- The uploaded example’s ladder page is the strongest page and should remain the visual anchor
+- Improve layout and polish if needed
+
+B. Replace “Coverage After Each Expiration” with a more polished section
+Preferred title:
+Protection Evolution by Expiration
+
+Suggested columns:
+- Expiration
+- Shares expiring
+- Net premium for that layer
+- Cumulative premium
+- Shares still protected after that date
+- Shares no longer protected
+- Remaining floor range
+- Remaining cap range
+
+C. Replace “Path Summary at Earliest Expiration” with a more polished first-expiration section
+Preferred title:
+Disposition Map After First Expiration
+or
+Protection Map After First Expiration
+
+Suggested columns:
+- Price zone at first expiration
+- First layer outcome
+- Shares remaining
+- Shares still protected by later layers
+- Shares unprotected
+- Remaining hedge range
+
+This should explain what remains in force after the first layer resolves.
+
+D. Remove both scenario-analysis pages from the main body
+- No earliest-expiration scenario table
+- No latest-expiration scenario table
+- No large generic horizon payoff charts in the main body
+
+These can be omitted entirely or moved to appendix if needed for advisor-only backup.
+
+Narrative and tone requirements
+
+The PDF should communicate the mechanics in a simple, high-end, client-facing way.
+
+Sequential Covered Call should clearly communicate:
+- this is a staged call-writing program
+- premium is collected across multiple maturities
+- not all shares are capped at the same strike or for the same duration
+- upside gradually reopens as layers expire
+- early call-away changes the remaining structure
+
+Sequential Collar Overlay should clearly communicate:
+- downside protection and upside caps are layered through time
+- not all shares have the same hedge band at the same maturity
+- protection rolls off over time
+- what remains after each layer expires depends on where the stock is at that horizon
+
+Design goals
+
+- The ladder chart should be the first major visual after the opening summary
+- Main pages should feel explanatory, not computational
+- Tables should be concise, interpretable, and decision-useful
+- The document should read like an overlay proposal for a wealthy client, not a raw model export
+- Remove repetitive material
+- Preserve correct math and existing calculations; this task is primarily presentation and section redesign
+
+Done looks like
+
+For Sequential Covered Call:
+- Call Ladder chart appears first after the summary
+- old earliest/latest scenario pages are removed from main body
+- Program Evolution by Expiration is added
+- Call-Away Map After First Expiration is added
+- probability section is compact
+- appendix contains technical backup only
+
+For Sequential Collar Overlay:
+- Protection Ladder remains the anchor page
+- old earliest/latest scenario pages are removed from main body
+- Protection Evolution by Expiration is added
+- Protection / Disposition Map After First Expiration is added
+- appendix contains technical backup only
+
+Deliverables
+1. Updated PDF section order and layout
+2. New client-facing evolution and first-expiration map sections
+3. Removal of weak scenario-analysis pages from main body
+4. Brief summary of what changed for sequential covered calls and sequential collars

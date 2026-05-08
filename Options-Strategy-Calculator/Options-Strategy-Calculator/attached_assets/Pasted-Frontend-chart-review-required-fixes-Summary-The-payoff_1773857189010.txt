@@ -1,0 +1,261 @@
+Frontend chart review: required fixes
+
+Summary:
+The payoff chart has 3 real bug classes:
+1. stale result state is not invalidated when inputs change
+2. chart axis logic uses current draft legs/spot while y-values come from old computeResult.grid
+3. interpolation clamps outside the backend grid, creating fake flat tails
+
+These need to be fixed together.
+
+Files involved:
+- client/src/pages/OptionsTab.tsx
+- client/src/components/PayoffChart.tsx
+
+==================================================
+1. Invalidate stale compute results on any material edit
+==================================================
+
+Current problem:
+- After a compute, editing legs, deleting legs, changing ticker, spot, shares, or cost basis does NOT clear computeResult.
+- The UI keeps rendering old strategy charts/results.
+- This is why deleting all legs can still leave a kink on the chart.
+- This also means changing a strike without recomputing can produce a chart whose x-axis breakpoints reflect the new leg, while the y-values still come from the old result grid.
+
+Required fix:
+- Clear computeResult whenever any material input changes:
+  - position.ticker
+  - position.shares
+  - position.cost_basis
+  - position.spot_price
+  - position.dividend_yield
+  - legs
+  - relevant settings used in compute
+- Do not keep showing the previous strategy result after edits.
+
+Implementation options:
+A. simple fix
+- call setComputeResult(null) inside any position/legs/settings update path
+
+B. better fix
+- keep separate draft state and computed snapshot state
+- render charts/results only from the computed snapshot
+- if draft differs from snapshot, show result as stale or hide it until recompute
+
+At minimum, fix removeLeg() and all leg/position edit flows so the result is invalidated.
+
+==================================================
+2. Never mix live draft inputs with stale computed grid
+==================================================
+
+Current problem:
+OptionsTab currently passes:
+- grid from computeResult.grid
+- spot from current position.spot_price
+- legs from current editable legs
+
+That is mathematically unsafe if the user edits anything after compute.
+
+Examples:
+- user changes strike but does not recompute:
+  x-axis breakpoints are built from the new leg, but y-values still come from the old grid
+- user changes spot after compute:
+  current-price reference line and x-domain shift, but payoff data is still old
+- user deletes all legs:
+  stale strategy grid can still render
+
+Required fix:
+When rendering a computed strategy chart, use one coherent snapshot only:
+- grid = computeResult.grid
+- legs = computeResult.legs
+- spot = computeResult.position.spot_price
+- strikes = computeResult.legs.map(...)
+- cost basis / shares should also come from computeResult.position if needed
+
+Do NOT pass current editable legs or current editable position into a chart based on computeResult.grid.
+
+In OptionsTab, strategy chart props should come from computeResult, not from live draft state.
+
+==================================================
+3. Fix chart fallback logic when there are no strategy legs
+==================================================
+
+Current problem:
+displayGrid is currently:
+- computeResult?.grid || underlyingGrid
+
+So if computeResult exists from a prior run, it can override the underlying chart even when there are now zero legs.
+
+Required fix:
+- Once there is no valid current strategy result, fallback immediately to underlyingGrid.
+- After deleting all legs, the strategy result should disappear and the chart should become the straight underlying payoff only.
+
+If using simple invalidation, this falls out automatically because computeResult becomes null.
+If not, then at minimum gate strategy rendering on:
+- computeResult exists
+- computeResult.legs.length > 0
+- result is fresh relative to current inputs
+
+==================================================
+4. Fix endpoint interpolation / extrapolation in PayoffChart
+==================================================
+
+Current problem:
+interpolateGridField() clamps to the endpoint value outside the backend grid.
+If the chart x-domain extends past the backend grid, the line turns artificially flat.
+
+Required fix:
+Replace endpoint clamping with linear extrapolation on both ends.
+
+Also add guards for:
+- grid.length === 0
+- grid.length === 1
+
+Suggested implementation:
+
+function interpolateGridField(grid: GridPoint[], price: number, field: keyof GridPoint): number {
+  if (grid.length === 0) return 0;
+  if (grid.length === 1) return grid[0][field] as number;
+
+  if (price <= grid[0].price) {
+    const slope =
+      ((grid[1][field] as number) - (grid[0][field] as number)) /
+      (grid[1].price - grid[0].price);
+    return (grid[0][field] as number) + slope * (price - grid[0].price);
+  }
+
+  if (price >= grid[grid.length - 1].price) {
+    const n = grid.length;
+    const slope =
+      ((grid[n - 1][field] as number) - (grid[n - 2][field] as number)) /
+      (grid[n - 1].price - grid[n - 2].price);
+    return (grid[n - 1][field] as number) + slope * (price - grid[n - 1].price);
+  }
+
+  for (let i = 1; i < grid.length; i++) {
+    if (grid[i].price >= price) {
+      const p0 = grid[i - 1].price;
+      const p1 = grid[i].price;
+      const v0 = grid[i - 1][field] as number;
+      const v1 = grid[i][field] as number;
+      if (p1 === p0) return v0;
+      const t = (price - p0) / (p1 - p0);
+      return v0 + t * (v1 - v0);
+    }
+  }
+
+  return grid[grid.length - 1][field] as number;
+}
+
+==================================================
+5. Important qualification on extrapolation
+==================================================
+
+Extrapolation fixes the fake flat tail, but it is only exact if there is no missing kink beyond the backend grid edge.
+
+Current backend grid is still spot ± 30%.
+If a strike lies outside that range, extrapolating from the last two points will continue the wrong slope past a hidden strike.
+
+Required follow-up:
+Preferred fix:
+- ensure backend chart grid covers the frontend x-domain and includes all strike breakpoints
+
+Acceptable interim fix:
+- keep extrapolation in frontend now
+- separately expand backend payoff grid to include all strikes plus a margin
+
+Best rule:
+The frontend chart should never have to invent behavior beyond a backend grid that omitted a real strike kink.
+
+==================================================
+6. Make DTE / expected-move range logic deterministic
+==================================================
+
+Current problem:
+PayoffChart computes DTE using:
+- new Date(expiration + 'T00:00:00')
+- current time of day
+- Math.round(...)
+
+That can make the chart range jitter by one day depending on the current hour.
+
+Required fix:
+- use a shared helper for calendar-day DTE
+- compare date-only values, not time-of-day timestamps
+- use the same helper in both:
+  - buildKinkAwareX()
+  - computeAxisDomains()
+
+This is not the main bug, but it will make the chart range more stable and consistent.
+
+==================================================
+7. Clean up duplicated chart-range logic
+==================================================
+
+Current problem:
+buildKinkAwareX() and computeAxisDomains() independently recompute:
+- avg IV
+- avg DTE
+- expected move
+- base range
+- guardrails
+
+That duplication increases the risk of drift.
+
+Required fix:
+- factor this into one helper that returns:
+  - breakpoints
+  - xMin
+  - xMax
+  - avgIV
+  - avgDTE
+- use the same helper for both x-grid generation and axis-domain selection
+
+==================================================
+8. Recommended acceptance tests
+==================================================
+
+1. Compute a collar, then delete all legs
+Expected:
+- result panel clears or is marked stale
+- chart reverts to straight underlying payoff
+- no residual kink remains
+
+2. Compute a collar, then edit a strike without recomputing
+Expected:
+- old result is cleared or marked stale
+- chart never mixes new strike locations with old payoff values
+
+3. Compute a strategy whose chart x-range extends beyond backend grid
+Expected:
+- no flat tail at the right or left edge
+
+4. Compute a strategy, then change ticker or spot price
+Expected:
+- old result clears immediately
+- current-price reference line and payoff data remain from the same snapshot only
+
+5. Same-day expiration
+Expected:
+- axis range remains stable during the day
+- no jump caused by round(time difference in days)
+
+==================================================
+9. Priority order
+==================================================
+
+Priority 1:
+- invalidate stale computeResult on edits
+- render computed chart only from computeResult snapshot
+- fix no-legs fallback
+
+Priority 2:
+- endpoint extrapolation with grid-length guards
+
+Priority 3:
+- backend grid coverage / include all strikes
+- shared DTE/range helper
+- cleanup duplicated logic
+
+End state:
+The chart should always be based on one coherent snapshot, should revert cleanly to underlying-only when no strategy is present, and should never flatten artificially at the grid edge.

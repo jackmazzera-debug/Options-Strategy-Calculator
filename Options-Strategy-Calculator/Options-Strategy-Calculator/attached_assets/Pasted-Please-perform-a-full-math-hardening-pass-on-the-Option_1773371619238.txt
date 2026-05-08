@@ -1,0 +1,422 @@
+Please perform a full math-hardening pass on the Options Strategy Calculator. The goal is to eliminate any economically incorrect outputs, especially in sequential overlays and intermediate-horizon analytics, and make the app safe for client-facing use.
+
+Core objective
+
+Audit and correct all pricing, payoff, probability, and reporting logic so that:
+
+single-expiration outputs remain correct,
+
+sequential/multi-layer outputs become economically correct,
+
+any remaining approximations are either removed or clearly labeled,
+
+invalid structures are rejected instead of silently producing misleading results.
+
+Priority issues to fix
+
+Sequential intermediate-horizon valuation is economically incomplete
+
+Problem:
+In the current sequential logic, interim horizon P&L appears to include:
+
+stock P&L,
+
+total premium from all layers,
+
+intrinsic payoff only for legs expiring at that horizon,
+
+but it does not include the residual mark-to-market value of later-dated option layers that are still alive.
+
+Why this is wrong:
+At the first expiration in a sequential collar or sequential covered call program, later expirations still have time value. Treating them as zero until their final expiration materially understates or distorts interim P&L.
+
+Required fix:
+For any horizon before final expiration:
+
+include stock P&L through that horizon,
+
+include premium cash flows actually received/paid at inception,
+
+include realized intrinsic/payoff effects for layers expiring at that horizon,
+
+include mark-to-market value of any remaining live option layers using Black-Scholes or the app’s chosen valuation framework at that horizon.
+
+Implementation requirement:
+Create a consistent horizon valuation engine:
+Portfolio Value at Horizon =
+Stock Value at Horizon
+
+Value of all live options at Horizon
+
+Realized cash flows already locked in
+
+Initial cost basis / initial economic reference value as appropriate for the chosen P&L convention
+
+Need explicit separation between:
+
+terminal payoff,
+
+interim mark-to-market P&L,
+
+realized cash flow,
+
+unrealized option value.
+
+Please refactor so that terminal payoff functions are not reused for interim horizons unless all remaining legs are expired.
+
+Mismatched paired-layer handling is inconsistent
+
+Problem:
+When call and put contracts differ at the same expiration, the current logic appears to use minimum overlap for coverage, but still uses weighted averages from all contracts on each side for strikes/premiums/IV. That creates inconsistent math between:
+
+covered/protected shares,
+
+premium totals,
+
+strike summaries,
+
+scenario outputs.
+
+Why this is wrong:
+If the app summarizes a “paired layer,” the paired layer must reflect only the matched notional. Unmatched contracts must either be rejected or modeled separately.
+
+Required fix:
+Choose one of these approaches and implement it consistently:
+Option A:
+Reject mismatched paired layers with a validation error and clear UI message.
+Option B:
+Support mismatches explicitly by splitting into:
+
+matched collar portion,
+
+unmatched short call portion,
+
+unmatched long put portion.
+
+If Option B is used:
+
+all premiums,
+
+all payoffs,
+
+all Greeks,
+
+all coverage metrics,
+
+all summary stats
+must be calculated separately for each sub-component and then aggregated.
+
+Do not use weighted-average strikes or IVs from unmatched notionals inside matched-layer reporting.
+
+Probability zone model needs to be made coherent or clearly labeled as heuristic
+
+Problem:
+The current probability zone logic appears to use different implied vols for different strike regions, then renormalizes the probabilities to 100%.
+
+Why this is wrong:
+That does not represent a single coherent risk-neutral distribution. It creates polished-looking probabilities that are not mathematically rigorous.
+
+Required fix:
+Replace with one of the following:
+Option A, preferred:
+Use a single horizon distribution with a single selected volatility input for the probability engine. For example:
+
+ATM IV,
+
+interpolated reference IV,
+
+or user-selected probability IV.
+Then calculate all zone probabilities off that one consistent lognormal distribution.
+
+Option B:
+If skew-aware probabilities are desired, build an explicit local-vol / piecewise / interpolated CDF framework that is internally coherent. Only do this if implemented rigorously.
+
+At minimum:
+
+stop renormalizing incompatible zone probabilities derived from different vols,
+
+add a UI disclosure if probabilities remain heuristic,
+
+label the output clearly as “approximate probability estimates” until fully fixed.
+
+Expiration boundary handling is mathematically wrong
+
+Problem:
+The current year-fraction logic appears to floor time to expiry at a tiny positive number like 1e-6, meaning expired or same-day options never truly reach T = 0.
+
+Why this is wrong:
+At expiration, option value should collapse to intrinsic value, and Greeks/probabilities should follow exact boundary logic, not tiny-time approximations.
+
+Required fix:
+Implement explicit boundary handling:
+
+if valuation time >= expiration, set T = 0,
+
+price = intrinsic,
+
+Greeks handled with explicit expiration behavior,
+
+probabilities reflect expiration state where applicable.
+
+Do not rely on tiny positive T as a substitute for maturity logic.
+
+Early exercise logic should be labeled heuristic or upgraded
+
+Problem:
+The current early exercise warning appears to use a rough proxy such as dividend yield times spot over 4 to estimate dividend impact.
+
+Why this is weak:
+This is not a true early exercise framework and may overstate or understate exercise risk.
+
+Required fix:
+At minimum:
+
+relabel the output as “heuristic early exercise warning,”
+
+explain it is approximate and not a precise exercise model.
+
+Preferred upgrade:
+Use actual discrete dividend assumptions if available:
+
+ex-div date,
+
+dividend amount,
+
+remaining extrinsic value,
+
+carry comparison for short calls around ex-div.
+
+If actual dividend data is unavailable, keep the heuristic but label it clearly and avoid presenting it as precise.
+
+Coverage and uncovered-share reporting should be economically accurate
+
+Problem:
+Current uncovered-share logic may use something like:
+shares - max(call_covered_shares, put_protected_shares)
+
+Why this can mislead:
+A collar with unequal call and put notionals has different uncovered exposure depending on upside vs downside. A single uncovered-share number may hide the true exposure.
+
+Required fix:
+Replace with more explicit exposure reporting:
+
+shares covered by short calls,
+
+shares protected by long puts,
+
+shares with full collar coverage,
+
+upside-open shares,
+
+downside-unprotected shares.
+
+If a single uncovered number is retained, define it clearly and ensure it does not misrepresent asymmetric structures.
+
+Structural refactor request
+
+Please refactor the math engine into clearly separated layers:
+
+Instrument valuation layer
+For each leg:
+
+option type,
+
+side,
+
+strike,
+
+expiration,
+
+contracts,
+
+multiplier,
+
+premium,
+
+IV,
+
+rates/dividend inputs,
+
+pricing,
+
+Greeks,
+
+intrinsic,
+
+time value,
+
+value at horizon.
+
+Position aggregation layer
+Aggregate all legs plus underlying into:
+
+initial cash flow,
+
+current/horizon MTM,
+
+terminal payoff,
+
+realized vs unrealized P&L,
+
+net Greeks,
+
+coverage metrics.
+
+Horizon engine
+A single reusable engine that can value the structure at:
+
+trade date,
+
+any intermediate horizon,
+
+any expiration boundary,
+
+final expiration.
+
+Reporting layer
+Only consume outputs from the aggregation engine.
+Do not recompute economics separately in chart/report helpers.
+
+This is important because payoff charts, tables, and summary cards should all be driven off the same canonical math engine.
+
+Validation requirements
+
+Please add strict validation so the app does not silently produce questionable outputs.
+
+Need validation for:
+
+negative or impossible vol inputs,
+
+contracts not aligned with 100-share convention where relevant,
+
+paired-structure mismatch handling,
+
+expiration ordering for sequential structures,
+
+invalid premium signs,
+
+impossible coverage ratios,
+
+mixed-expiration structures where a metric is unsupported.
+
+For unsupported analytics, do not show a number. Show:
+“Not supported for this structure”
+rather than a best guess.
+
+Testing requirements
+
+Please add a comprehensive test suite covering at minimum:
+
+Single-expiration
+
+long call
+
+long put
+
+short call
+
+short put
+
+covered call
+
+protective put
+
+standard collar
+
+reverse collar
+
+Sequential / multi-layer
+
+2-layer sequential covered call
+
+2-layer sequential collar
+
+3-layer sequential structure
+
+intermediate-horizon valuation with later live options
+
+final-horizon terminal payoff
+
+mismatched call/put layer cases
+
+Boundary cases
+
+same-day expiration
+
+expired leg
+
+zero vol case if supported
+
+deep ITM / deep OTM
+
+zero dividend
+
+nonzero dividend
+
+zero rate
+
+nonzero rate
+
+Reporting integrity
+
+payoff chart values match backend scenario engine
+
+summary cards reconcile to detailed calculation output
+
+probability zones sum properly under the chosen model
+
+max gain / max loss agree with scenario sweep for simple structures
+
+Please include snapshot or assertion-based tests that specifically verify:
+
+interim horizon values include residual value of later-dated live options,
+
+terminal values do not include residual time value,
+
+matched and unmatched legs are handled consistently.
+
+Output / deliverables requested
+
+Please provide:
+
+A summary of every math issue found and how it was resolved.
+
+A list of any assumptions retained.
+
+A list of any metrics that remain approximate, with UI labeling updates.
+
+A before/after explanation of the sequential horizon fix.
+
+A test coverage summary.
+
+A note identifying any outputs that changed materially due to corrected math.
+
+Implementation preferences
+
+Prefer correctness over minimal code change.
+
+Avoid patching logic in multiple places.
+
+Centralize valuation in one canonical engine.
+
+If a structure is ambiguous, reject it instead of inferring silently.
+
+Keep sign conventions explicit and documented.
+
+Document the P&L convention used in every major function.
+
+Acceptance standard
+
+I want to be able to trust that:
+
+single-expiration payoff math is correct,
+
+sequential horizon math is economically correct,
+
+the app does not output fake precision,
+
+unsupported cases are blocked or labeled,
+
+charts, tables, and summaries all reconcile to the same underlying math.
+
+Do not just make the UI cleaner. Fix the underlying math and validation logic first.

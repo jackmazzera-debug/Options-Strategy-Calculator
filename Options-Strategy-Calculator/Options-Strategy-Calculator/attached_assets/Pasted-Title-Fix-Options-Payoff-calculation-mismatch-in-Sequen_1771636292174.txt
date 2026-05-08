@@ -1,0 +1,77 @@
+Title
+Fix Options Payoff calculation mismatch in Sequential Collar Overlay scenario tables
+
+Issue
+In Sequential Collar Overlay PDFs, the Options Payoff values shown in the horizon scenario tables do not match the intrinsic payoff implied by the expiring layer’s strikes and covered shares. This is a data correctness bug (not formatting).
+
+Evidence
+Earliest expiration table:
+
+Layer 1 put strike = 220, shares covered at T1 = 50,000.
+
+At ST = 207, intrinsic put payoff must equal (220 − 207) × 50,000 = 650,000.
+
+Report shows Options Payoff = 661,500.
+
+Latest expiration table:
+
+Layer 2 put strike = 240, shares covered at Tlast = 50,000.
+
+At ST = 227, intrinsic put payoff must equal (240 − 227) × 50,000 = 650,000.
+
+Report shows Options Payoff = 661,500.
+
+Required behavior
+For any horizon scenario table:
+Options Payoff must equal the intrinsic payoff of ONLY the layers expiring at that horizon, using the exact displayed ST and exact shares_covered for those layers.
+
+Definitions
+Let ST be the displayed scenario price for that row.
+Let expiring_layers = all layers with expiry == horizon_date.
+For each layer i in expiring_layers:
+
+shares_i = contracts_i × 100 (must equal layer schedule shares)
+
+call payoff_i = -max(ST − Kc_i, 0) × shares_i
+
+put payoff_i = +max(Kp_i − ST, 0) × shares_i
+OptionsPayoff = sum(call payoff_i + put payoff_i across i)
+
+Premium handling
+Premium must not be included in Options Payoff.
+Premium appears only in the Premium Received column.
+
+Total P&L identity
+Total P&L must be computed as:
+TotalPnl = StockPnl + PremiumReceived + OptionsPayoff
+where StockPnl = (ST − CB) × total_shares
+
+Hard validations (fail PDF generation if any fail)
+
+Shares consistency
+For every layer:
+shares_covered_layer == contracts_layer × 100
+and must match the “Layer Schedule” shares exactly.
+
+Intrinsic payoff checks at horizon
+For each scenario row:
+abs(OptionsPayoff − sum_intrinsic_expiring_layers(ST)) <= 1 dollar
+
+Internal ST must equal displayed ST
+Scenario generator must set ST_internal = ST_display (no hidden decimals) OR display ST to 2 decimals and compute using those exact 2 decimals.
+
+Implementation guidance
+
+Centralize intrinsic payoff computation in one function used by:
+
+scenario tables
+
+payoff tables
+
+charts
+
+Ensure horizon filtering is correct:
+
+Earliest horizon includes only earliest expiring layer legs
+
+Latest horizon includes only latest expiring layer legs

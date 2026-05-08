@@ -1,0 +1,186 @@
+Goal
+Update the existing 2 leg collar PDF report so labels, calculations, and probabilities are internally consistent, premium math is exact, and the document flow is clearer. Do not change the basic style, only the content structure, definitions, and computation consistency.
+
+Standardize terminology and definitions across the entire PDF
+Create and use these exact definitions everywhere:
+
+Inputs
+
+shares
+
+spot_price S
+
+cost_basis_per_share CB
+
+call_strike Kc
+
+put_strike Kp
+
+call_premium_per_share Pc
+
+put_premium_per_share Pp
+
+net_premium_per_share Pn = Pc - Pp
+
+total_net_premium = Pn * shares
+
+At expiration for a given terminal price ST
+
+stock_ending_value = ST * shares
+
+options_payoff = [ -max(ST - Kc, 0) + max(Kp - ST, 0) ] * shares
+
+ending_value = stock_ending_value + total_net_premium + options_payoff
+
+P&L conventions
+
+total_pnl_from_cost_basis = ending_value - (CB * shares)
+
+stock_pnl_from_cost_basis = (ST - CB) * shares
+
+strategy_pnl_options_only = total_net_premium + options_payoff
+
+Naming rules
+
+If a column is labeled P&L, it must be a P&L number using the above definitions.
+
+If a column is value, it must be an ending value number.
+
+Fix the summary metrics to be exact and consistent with the scenario table
+Replace current metrics with the following, computed exactly using share math:
+
+Net Premium (dollars) = total_net_premium
+
+Floor (price) = Kp
+
+Cap (price) = Kc
+
+Minimum Ending Value = Kp * shares + total_net_premium
+
+Maximum Ending Value = Kc * shares + total_net_premium
+
+Minimum Total P&L (from cost basis) = Minimum Ending Value - (CB * shares)
+
+Maximum Total P&L (from cost basis) = Maximum Ending Value - (CB * shares)
+
+Remove Breakeven or show Not Applicable with a footnote: “Collar creates a capped range; breakeven is not a single point.”
+
+Important
+Do not allow rounding in per contract terms to create inconsistencies. Compute premium and payoff at per share level, then scale by shares, then round final displayed dollars.
+
+Make the scenario table consistent with the definitions
+In the Scenario Analysis table, output these columns:
+
+Price (ST)
+
+Price Change vs current spot
+
+Stock P&L (from cost basis) = stock_pnl_from_cost_basis
+
+Strategy P&L (options only) = strategy_pnl_options_only
+
+Total P&L (from cost basis) = total_pnl_from_cost_basis
+
+Ensure that Total P&L equals Stock P&L plus Strategy P&L on every row.
+
+Strike markers
+Continue marking strike rows with a bullet, but label them in the caption: “● indicates option strikes.”
+
+Update the main chart and the appendix to match the same P&L basis
+Main chart on the scenario page must match the table’s Total P&L definition:
+
+Title: “Total P&L at Expiration (From Cost Basis)”
+
+Y axis: “Total P&L ($)”
+
+Lines:
+
+“Underlying Only” uses stock_pnl_from_cost_basis
+
+“Underlying + Collar” uses total_pnl_from_cost_basis
+
+Keep the vertical current price marker.
+
+Appendix payoff table must use the same P&L basis as the chart and scenario table.
+If you show negative values, they must be P&L from cost basis, not ending value.
+
+Probability calculations must be computed once and reused everywhere
+Compute terminal probabilities using the same Black Scholes risk neutral distribution and reuse for:
+
+Prob Called (Upside) on the summary page
+
+Prob Put Exercise on the summary page
+
+Probability Analysis zone table
+
+Use continuous dividend yield q and risk free rate r consistent with the yield curve section.
+
+For each strike K with implied volatility sigma and time to expiration T in years:
+d2 = [ ln(S/K) + (r - q - 0.5*sigma^2) * T ] / (sigma * sqrt(T))
+
+Prob_call_ITM = 1 - N(d2_call at Kc, sigma_call)
+Prob_put_ITM = N(d2_put at Kp, sigma_put)
+
+Zone probabilities
+
+Below Kp = Prob_put_ITM
+
+Between Kp and Kc = 1 - Prob_put_ITM - Prob_call_ITM
+
+Above Kc = Prob_call_ITM
+
+All three must sum to 100.0% after rounding. If rounding causes 99.9 or 100.1, adjust the middle bucket by the rounding residual.
+
+Greeks section must be clearly labeled as total exposure and scaled correctly
+Compute per share greeks for each option, then scale to the position:
+
+total_option_delta = (delta_call_per_share + delta_put_per_share) * shares
+
+total_portfolio_delta = shares + total_option_delta
+
+Repeat similarly for gamma, vega, theta.
+Display in the table as total values for the position.
+
+Add a footnote under the table:
+“Greeks shown are total position exposure (scaled by share count and contract multiplier).”
+
+Tax page changes
+Either:
+Option A preferred
+Move Tax Impact Summary to the Appendix and label “Simplified illustrative estimate only.”
+
+Or:
+Option B
+Keep it, but split explicitly:
+
+Option premium tax estimate
+
+Stock sale tax estimate at cap
+
+Assumptions: holding period and rates
+
+Do not present a single after tax number without specifying whether the stock is assumed long term and whether assignment at the call strike is assumed.
+
+Document flow
+Keep the report at 6 pages, but reorder content for clarity:
+
+Page 1: Underlying Position Details + Collar Summary Metrics + Strategy Legs
+Page 2: Scenario Analysis table + Total P&L chart
+Page 3: Options only payoff chart + Key Dates
+Page 4: Probability Analysis (zones table plus any distribution visuals)
+Page 5: Appendix payoff table
+Page 6: Greeks + Yield curve + Data Sources and Methodology + Tax summary if you keep it
+
+Validation tests before generating the PDF
+Run these checks and hard fail if they break:
+
+total_net_premium equals (call_premium_per_share - put_premium_per_share) * shares
+
+Minimum Ending Value equals Kp*shares + total_net_premium
+
+Maximum Ending Value equals Kc*shares + total_net_premium
+
+For each scenario row:
+Total P&L equals Stock P&L plus Strategy P&L within 1 dollar
+
+Probabilities sum to 100.0% within 0.1% after rounding adjustment

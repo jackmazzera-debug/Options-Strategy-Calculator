@@ -1,0 +1,1050 @@
+<section id="options-overlay-analyzer-user-guide">
+  <header>
+    <h2>Options Overlay Analyzer User Guide</h2>
+    <p>
+      Options Overlay Analyzer generates institutional-grade, client-facing PDF reports for options overlay strategies on
+      concentrated stock positions. It is designed for advisors and portfolio managers who need a clear, auditable view
+      of risk, reward, probability, and tax considerations across common hedging and income overlays.
+    </p>
+    <p>
+      The application is stateless: it does not persist inputs, results, or personally identifiable information (PII).
+      Computations and PDFs are generated from the inputs provided in the session.
+    </p>
+  </header>
+
+  <nav aria-label="Guide sections">
+    <h3>Contents</h3>
+    <ul>
+      <li><a href="#getting-started">Getting Started</a></li>
+      <li><a href="#understanding-overlays">Understanding Options Overlays</a></li>
+      <li><a href="#how-the-model-works">How the Model Works</a></li>
+      <li><a href="#reading-the-pdf">Reading the PDF Report</a></li>
+      <li><a href="#strategy-types">Strategy Types Explained</a></li>
+      <li><a href="#tax-considerations">Tax Considerations</a></li>
+      <li><a href="#settings-reference">Settings Reference</a></li>
+      <li><a href="#glossary">Glossary of Terms</a></li>
+      <li><a href="#faq-tips">FAQ / Tips</a></li>
+    </ul>
+  </nav>
+
+  <section id="getting-started">
+    <h2>Getting Started</h2>
+    <p>
+      The workflow is designed to be straightforward: define the underlying position, enter the option legs exactly as
+      traded (or intended), review the interactive payoff, and generate a PDF that uses the same computed results object
+      used for charts and tables in the browser.
+    </p>
+
+    <h3>Step 1: Enter the equity position</h3>
+    <ol>
+      <li>
+        <p><strong>Enter the ticker.</strong> Use the listed symbol for the underlying equity.</p>
+      </li>
+      <li>
+        <p><strong>Enter shares held.</strong> Enter the number of shares in the concentrated position.</p>
+      </li>
+      <li>
+        <p><strong>Enter cost basis per share.</strong> Used for gain/loss and tax impact estimates.</p>
+      </li>
+      <li>
+        <p>
+          <strong>Purchase date (optional).</strong> Used for contextual tax discussion and holding period awareness.
+          If omitted, the app will still compute tax scenarios based on the tax rates provided.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Optional overrides.</strong> You may override current stock price and dividend yield if you want to
+          run a scenario different from the live market snapshot.
+        </p>
+      </li>
+    </ol>
+    <p>
+      Practical guidance: if you are preparing a client report ahead of a trade, use the price override to reflect the
+      reference price used in your recommendation. If you are documenting an executed trade, use the then-current price
+      or the trade-date close, depending on your internal standards.
+    </p>
+
+    <h3>Step 2: Configure tax rates</h3>
+    <p>
+      The app supports configurable tax rates to produce pre-tax and after-tax estimates in a consistent, transparent
+      manner.
+    </p>
+    <ul>
+      <li><strong>Short-term capital gains (STCG).</strong> Default 37%.</li>
+      <li><strong>Long-term capital gains (LTCG).</strong> Default 20%.</li>
+      <li><strong>State tax rate.</strong> Default 5%.</li>
+    </ul>
+    <p>
+      These rates are scenario inputs, not individualized tax advice. The PDF discloses assumptions and highlights
+      common rule-based warnings (Section 1259 constructive sale and Qualified Covered Call tests) based on the settings
+      described later.
+    </p>
+
+    <h3>Step 3: Add option legs</h3>
+    <p>
+      Enter each option leg as a separate line item, matching the economics of the trade. The strategy type is detected
+      automatically based on the combination of legs and coverage ratios.
+    </p>
+    <ul>
+      <li><strong>Type:</strong> Call or Put</li>
+      <li><strong>Side:</strong> Long or Short</li>
+      <li><strong>Strike:</strong> Strike price</li>
+      <li><strong>Expiration:</strong> Expiration date</li>
+      <li><strong>Contracts:</strong> Number of contracts</li>
+      <li><strong>Premium per share:</strong> Executed premium (credit or debit) per underlying share</li>
+      <li>
+        <strong>Implied volatility (IV):</strong> Used for Greeks and probability analysis. The app supports dual-mode IV
+        sourcing as described in <a href="#how-the-model-works">How the Model Works</a>.
+      </li>
+    </ul>
+    <p>
+      Coverage note: one standard equity option contract typically represents 100 shares. Coverage ratios and overlay
+      classification depend on shares held and the total notional covered by the option contracts entered.
+    </p>
+    <p>
+      Data discipline: P&amp;L uses the premiums you enter (market premiums, not theoretical). If you are evaluating a
+      prospective trade, use indicative premiums from your market source and keep the inputs consistent across legs.
+    </p>
+
+    <h3>Step 4: Review strategy classification and payoff</h3>
+    <p>
+      After legs are entered, the app classifies the strategy (for standard strategies) or labels it as a Custom
+      Strategy. Use the interactive payoff chart to sanity check:
+    </p>
+    <ul>
+      <li>Downside floor from long puts (if present)</li>
+      <li>Upside cap from short calls (if present)</li>
+      <li>Participation and convexity changes from combinations such as reverse collars</li>
+      <li>Partial coverage effects when contracts do not cover 100% of shares</li>
+    </ul>
+
+    <h3>Step 5: Generate the PDF report</h3>
+    <p>
+      Generate the PDF once inputs look correct. The report is produced using the same computed results object used for
+      on-screen charts and tables, so the PDF and browser views remain consistent for a given snapshot.
+    </p>
+    <p>
+      The PDF includes: position details, leg schedule, kink-aware payoff chart, scenario tables, key dates timeline,
+      probabilities, Greeks, early exercise notes, Treasury yield curve chart, data sources methodology, and tax impact
+      summary with warnings where triggered. Sequential strategies add ladder charts, rolloff tables, horizon summaries,
+      and program-level metrics.
+    </p>
+
+    <h3>Step 6: Export CSV (optional)</h3>
+    <p>
+      Use CSV export to capture raw computation outputs for internal archiving, integration with your investment
+      committee workflows, or further analysis. The CSV is designed to be a transparent representation of the computed
+      data behind the report.
+    </p>
+  </section>
+
+  <section id="understanding-overlays">
+    <h2>Understanding Options Overlays</h2>
+    <p>
+      An options overlay is a set of option positions applied to an existing equity holding to modify the distribution
+      of outcomes. Overlays are typically used to do one or more of the following:
+    </p>
+    <ul>
+      <li><strong>Reduce downside risk</strong> over a defined horizon</li>
+      <li><strong>Generate income</strong> in exchange for capping upside or taking other risks</li>
+      <li><strong>Shape exposure</strong> to meet a client’s objectives (e.g., smoother outcomes, defined floors/caps)</li>
+      <li><strong>Implement a program</strong> across time using staggered expirations (sequential overlays)</li>
+    </ul>
+
+    <h3>Payoff intuition: how overlays change outcomes</h3>
+    <p>
+      Options create <em>kinks</em> in payoff profiles at strikes. A long put adds downside convexity (it “turns on” when
+      the stock falls below the put strike). A short call reduces upside participation above the call strike. Combining
+      these can create defined ranges of outcomes, such as a collar with a downside floor and upside cap.
+    </p>
+    <p>
+      The app’s payoff charts are kink-aware and scaled to include all strikes and breakevens, because overlays often
+      have key thresholds that are easy to miss on generic chart scaling.
+    </p>
+
+    <h3>Common building blocks</h3>
+    <ul>
+      <li>
+        <p>
+          <strong>Covered call (short call against shares).</strong> Sells upside above the strike in exchange for
+          premium today. This tends to increase income but introduces an opportunity cost in strong rallies.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Protective put (long put against shares).</strong> Buys downside protection, typically financed by cash
+          or by pairing with call sales (a collar). This reduces downside risk but can be expensive in high volatility
+          environments.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Collar (long put plus short call).</strong> Pairs protection with income. The call premium may partially
+          or fully fund the put depending on strikes and implied volatility.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Reverse collar (short put plus long call).</strong> A bullish enhancement structure that increases upside
+          participation but commits the investor to buy more shares (or take downside exposure) below the put strike.
+        </p>
+      </li>
+    </ul>
+
+    <h3>Why partial coverage matters</h3>
+    <p>
+      A “partial” overlay covers less than 100% of the shares. This is common when:
+    </p>
+    <ul>
+      <li>Liquidity or position size makes full coverage inefficient</li>
+      <li>Clients want some protection or income but retain more participation</li>
+      <li>Operational constraints limit contract sizing</li>
+    </ul>
+    <p>
+      Partial overlays create blended outcomes: part of the position behaves like the overlay and the remainder behaves
+      like unhedged stock. The report makes coverage explicit and shows aggregate metrics that incorporate this blend.
+    </p>
+
+    <h3>Sequential overlays: program design across time</h3>
+    <p>
+      Sequential overlays use multiple layers with different expirations. The intent is usually to:
+    </p>
+    <ul>
+      <li>Reduce timing risk by spreading expirations across multiple dates</li>
+      <li>Align protection or income with known liquidity windows or client constraints</li>
+      <li>Build a repeatable program rather than a single “one-off” trade</li>
+    </ul>
+    <p>
+      Sequential designs can be implemented as multiple collars or multiple calls, often rolling forward as layers expire.
+      The sequential PDF sections focus on ladder visualization, rolloff of coverage/income, and horizon-by-horizon outcomes.
+    </p>
+
+    <h3>Plain-language examples</h3>
+    <ul>
+      <li>
+        <p>
+          <strong>Example: collar.</strong> Own 10,000 shares. Buy a put with strike 90 and sell a call with strike 110.
+          If the stock falls below 90, the put begins offsetting losses. If the stock rises above 110, gains above 110 are
+          given up. Between 90 and 110, the investor participates in stock moves (subject to net premium).
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Example: covered call.</strong> Own shares and sell a call with strike 110. You receive premium today.
+          If the stock finishes above 110 at expiration, your upside is capped above 110. If it finishes below 110, you
+          keep the premium and remain exposed to downside like a stockholder.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Example: protective put.</strong> Own shares and buy a put with strike 90. You pay premium. If the stock
+          drops below 90, the put offsets losses. Upside is not capped, but you spent premium for protection.
+        </p>
+      </li>
+    </ul>
+  </section>
+
+  <section id="how-the-model-works">
+    <h2>How the Model Works</h2>
+    <p>
+      The app separates two concepts: (1) observed market economics and realized premium inputs used for P&amp;L and (2)
+      model-based sensitivity and probability measures used for risk interpretation.
+    </p>
+
+    <h3>Pricing and payoffs</h3>
+    <p>
+      The payoff and scenario P&amp;L calculations use the <strong>actual premiums you enter</strong> for each leg. This
+      is critical because advisors typically need the report to reflect executable economics rather than a purely
+      theoretical model price.
+    </p>
+
+    <h3>Greeks and probability using Black-Scholes with dividends</h3>
+    <p>
+      Greeks and probability calculations use the Black-Scholes framework with a <strong>continuous dividend yield</strong>.
+      Black-Scholes provides a closed-form method to estimate how option values respond to changes in key inputs and to
+      produce risk-neutral probability estimates in a consistent way across legs.
+    </p>
+    <p>
+      In this app, Black-Scholes is used for:
+    </p>
+    <ul>
+      <li><strong>Delta:</strong> sensitivity to stock price changes</li>
+      <li><strong>Gamma:</strong> rate of change of delta with respect to stock price</li>
+      <li><strong>Vega:</strong> sensitivity to implied volatility (reported per 1% vol change)</li>
+      <li><strong>Theta:</strong> time decay (reported daily)</li>
+      <li><strong>Probability metrics:</strong> probability of finishing above or below key strikes under risk-neutral assumptions</li>
+    </ul>
+    <p>
+      Important interpretation: risk-neutral probabilities are not forecasts. They are a standardized way to translate
+      implied volatility and time into a distribution of terminal outcomes consistent with no-arbitrage pricing.
+    </p>
+
+    <h3>Implied volatility (IV): dual-mode sourcing</h3>
+    <p>
+      Implied volatility is central to Greeks and probability. The app supports dual-mode sourcing to maintain robustness:
+    </p>
+    <ul>
+      <li>
+        <p>
+          <strong>During market hours.</strong> The app uses implied volatility sourced from Yahoo Finance (where available)
+          as a practical market reference.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>After hours.</strong> The app uses a <strong>bisection solver</strong> to infer implied volatility from
+          the option’s premium, with a Yahoo IV fallback. Bisection is a robust numerical method that searches for the
+          volatility that makes the Black-Scholes model price match the observed premium.
+        </p>
+      </li>
+    </ul>
+    <p>
+      Market hours are detected via the NYSE calendar to avoid assuming that “after 4pm” always means “closed” (holidays
+      and special sessions exist). This improves repeatability and prevents unintended behavior around market closures.
+    </p>
+
+    <h3>Risk-free rate: Treasury yield curve interpolation</h3>
+    <p>
+      The risk-free rate is always derived from the live US Treasury yield curve. For each option leg, the app computes
+      the time to expiration and <strong>interpolates</strong> the Treasury curve to match that maturity as closely as
+      possible. There is no manual override.
+    </p>
+    <p>
+      Why this matters: different expirations correspond to different points on the yield curve. Using a single flat rate
+      can distort Greeks and probability when expirations vary materially. Interpolation provides a more maturity-consistent
+      input for each leg.
+    </p>
+
+    <h3>Dividend yield</h3>
+    <p>
+      Dividend yield affects call and put valuations and the early exercise incentive for American-style options. The app
+      uses a continuous dividend yield in Black-Scholes calculations and allows an optional override for scenario analysis.
+    </p>
+
+    <h3>Greeks: what the app reports</h3>
+    <ul>
+      <li>
+        <p>
+          <strong>Per-leg Greeks.</strong> Useful for understanding which legs dominate risk and which are likely to change
+          quickly with price or volatility.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Aggregate Greeks.</strong> Summed across legs (and incorporated into the overlay plus underlying where
+          applicable) to show program-level sensitivity.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Vega scaling.</strong> Vega is reported per 1% volatility change to make it more directly interpretable
+          (e.g., how much option value changes if implied vol moves from 30% to 31%).
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Theta scaling.</strong> Theta is reported as daily decay. Theta can be positive or negative depending on
+          net option position.
+        </p>
+      </li>
+    </ul>
+
+    <h3>Model limitations and practical interpretation</h3>
+    <p>
+      Black-Scholes is widely used but relies on simplifying assumptions (e.g., lognormal returns, constant volatility).
+      In real markets, volatility changes, skew exists, and discrete dividends may matter. The app’s objective is
+      consistency, transparency, and institutional communication quality rather than claiming a perfect representation of
+      all microstructure effects.
+    </p>
+    <p>
+      Best practice: treat Greeks and probabilities as <em>sensitivities and standardized metrics</em> for comparing
+      overlays rather than as precise forecasts of realized outcomes.
+    </p>
+  </section>
+
+  <section id="reading-the-pdf">
+    <h2>Reading the PDF Report</h2>
+    <p>
+      The PDF is designed to support client discussions and internal review. This section walks through each page and how
+      to interpret the tables, charts, and warnings.
+    </p>
+
+    <h3>Page 1: Position and leg schedule</h3>
+    <p>
+      Page 1 summarizes the underlying position and the overlay structure:
+    </p>
+    <ul>
+      <li><strong>Position details:</strong> ticker, shares, reference price, cost basis, dividend yield assumptions</li>
+      <li><strong>Strategy classification:</strong> automatically detected strategy type, plus coverage ratio information</li>
+      <li><strong>Leg schedule:</strong> each leg with strike, expiration, contracts, premium, implied vol, and per-leg metrics</li>
+    </ul>
+    <p>
+      How to use it:
+    </p>
+    <ul>
+      <li>Confirm the classification matches intent (e.g., collar vs covered call)</li>
+      <li>Confirm coverage ratios (full vs partial) align with share count and contracts</li>
+      <li>Confirm premiums are entered in the correct direction (credit vs debit)</li>
+      <li>Check implied vol inputs for reasonableness, especially for off-hours scenario runs</li>
+    </ul>
+
+    <h3>Page 2: Payoff chart and scenario analysis</h3>
+    <p>
+      The payoff chart visualizes terminal outcomes at expiration based on the overlay legs and the share position. The
+      chart includes all strikes and breakevens using kink-aware scaling.
+    </p>
+    <p>
+      Key interpretation points:
+    </p>
+    <ul>
+      <li>
+        <p>
+          <strong>Floor region.</strong> If long puts are present, losses below the put strike will be reduced. The degree
+          of floor depends on strike, premiums, and coverage.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Cap region.</strong> If short calls are present, gains above the call strike are reduced or eliminated
+          for the covered portion of shares.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Breakevens.</strong> Net premiums change breakevens. A net debit requires a higher price to break even;
+          a net credit lowers the breakeven.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Partial overlays.</strong> The payoff is a blend of overlaid and unhedged shares; the chart reflects the
+          aggregate.
+        </p>
+      </li>
+    </ul>
+    <p>
+      The scenario analysis table shows discrete outcomes at key price levels. Use it to:
+    </p>
+    <ul>
+      <li>Translate payoff shape into dollar outcomes clients can understand</li>
+      <li>Identify the price region where the overlay is most effective</li>
+      <li>Compare alternative strikes or coverage ratios using consistent reference points</li>
+    </ul>
+
+    <h3>Page 3: Timeline and probability analysis</h3>
+    <p>
+      Page 3 focuses on time and likelihood:
+    </p>
+    <ul>
+      <li><strong>Key dates timeline:</strong> expirations, key milestones, and relevant schedule items</li>
+      <li>
+        <strong>Probability analysis:</strong> probability of finishing above or below each strike under a risk-neutral
+        distribution using implied volatility and time to expiration
+      </li>
+    </ul>
+    <p>
+      How to interpret probabilities:
+    </p>
+    <ul>
+      <li>They reflect implied volatility and time, not a fundamental forecast</li>
+      <li>Higher IV increases the probability of reaching distant strikes (in both directions)</li>
+      <li>Longer time increases the probability of extreme outcomes</li>
+    </ul>
+    <p>
+      Use probability analysis for comparative discussion: for example, how much probability mass you are “giving up”
+      above a short call strike in exchange for premium, or how likely the protective put strike is to be relevant.
+    </p>
+
+    <h3>Page 4: Greeks and early exercise considerations</h3>
+    <p>
+      The Greeks table includes per-leg and aggregate sensitivities: Delta, Gamma, Vega, and Theta. This page is
+      typically most useful for internal review and risk oversight.
+    </p>
+    <p>
+      Practical interpretation:
+    </p>
+    <ul>
+      <li>
+        <p>
+          <strong>Delta (directional exposure).</strong> Covered calls generally reduce delta above the call strike. Puts
+          can reduce effective delta in downside regions.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Gamma (convexity).</strong> Long options add gamma; short options remove gamma. Low net gamma generally
+          means exposure changes more linearly with price moves.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Vega (volatility exposure).</strong> Long puts/calls typically benefit from rising vol; short options
+          are typically harmed by rising vol.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Theta (time decay).</strong> Short options tend to have positive theta; long options tend to have
+          negative theta. Net theta helps explain whether the overlay “earns” decay over time.
+        </p>
+      </li>
+    </ul>
+    <p>
+      Early exercise considerations highlight conditions where American-style options might be exercised early, often
+      around dividends for in-the-money calls and under certain interest rate and carry dynamics. Early exercise can
+      matter operationally for covered calls and collars.
+    </p>
+
+    <h3>Page 5: Treasury yield curve and methodology</h3>
+    <p>
+      Page 5 shows the Treasury yield curve used to derive risk-free rates for each leg and includes data sources and
+      methodology disclosure. This page is designed to support auditability and consistent internal review.
+    </p>
+    <p>
+      Interpretation:
+    </p>
+    <ul>
+      <li>Different expirations map to different curve points</li>
+      <li>Interpolation provides maturity-consistent rates for probability and Greeks</li>
+      <li>Methodology disclosure clarifies what is market-based versus model-based</li>
+    </ul>
+
+    <h3>Page 6: Tax impact summary and warnings</h3>
+    <p>
+      Page 6 summarizes pre-tax and after-tax estimates and flags common rule-based warnings, including constructive sale
+      and Qualified Covered Call tests. The tax impact section is scenario-based and depends on the tax rates entered.
+    </p>
+    <p>
+      Interpretation:
+    </p>
+    <ul>
+      <li>
+        <p>
+          <strong>Pre-tax vs after-tax.</strong> Shows how estimated taxes can change net outcomes under the provided
+          assumptions.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Holding period and character.</strong> Options can affect the character and timing of gains. The report
+          uses STCG/LTCG and state rates as scenario inputs, but the real-world outcome depends on account type, holding
+          periods, and specific tax rules.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Warnings.</strong> Warnings are triggered mechanically based on thresholds in settings. A warning is a
+          prompt for review, not a definitive tax conclusion.
+        </p>
+      </li>
+    </ul>
+
+    <h3>Sequential strategy additions</h3>
+    <p>
+      Sequential strategy PDFs add program-level pages and analysis:
+    </p>
+    <ul>
+      <li><strong>Protection/Income ladder chart:</strong> strike levels plotted across expirations to visualize the ladder</li>
+      <li>
+        <strong>Coverage/income rolloff table:</strong> how covered shares or expected income changes as layers expire
+      </li>
+      <li><strong>Path summary:</strong> a narrative summary across time horizons</li>
+      <li><strong>Per-horizon scenarios and probabilities:</strong> outcomes evaluated at multiple horizon nodes</li>
+      <li><strong>Program-level aggregate metrics:</strong> combined sensitivities and exposure measures</li>
+    </ul>
+  </section>
+
+  <section id="strategy-types">
+    <h2>Strategy Types Explained</h2>
+    <p>
+      The app supports 11 strategy types and automatically detects the strategy based on leg structure and coverage. This
+      section describes each strategy, typical use cases, and trade-offs.
+    </p>
+
+    <article>
+      <h3>1) Collar</h3>
+      <p><strong>Structure:</strong> Long put plus short call, typically covering 100% of shares.</p>
+      <p><strong>Objective:</strong> Define a downside floor while funding some or all of the protection by selling upside.</p>
+      <p><strong>When to use:</strong></p>
+      <ul>
+        <li>Client wants downside protection over a defined horizon</li>
+        <li>Client is willing to cap upside in exchange for reduced downside risk</li>
+        <li>Position is concentrated and risk reduction is a priority</li>
+      </ul>
+      <p><strong>Trade-offs:</strong></p>
+      <ul>
+        <li>Upside is capped above the call strike for the covered shares</li>
+        <li>Protection quality depends on put strike and net premium</li>
+        <li>Short call may create assignment/early exercise considerations</li>
+      </ul>
+    </article>
+
+    <article>
+      <h3>2) Partial Collar</h3>
+      <p><strong>Structure:</strong> Collar legs covering less than 100% of shares.</p>
+      <p><strong>Objective:</strong> Reduce risk while retaining more upside participation or managing premium budget.</p>
+      <p><strong>When to use:</strong></p>
+      <ul>
+        <li>Client wants partial risk reduction while keeping meaningful uncapped upside</li>
+        <li>Contract sizing or liquidity makes full coverage inefficient</li>
+        <li>Advisor is designing a phased program</li>
+      </ul>
+      <p><strong>Trade-offs:</strong></p>
+      <ul>
+        <li>Uncovered shares retain full downside exposure</li>
+        <li>Client outcomes become a blend of hedged and unhedged components</li>
+      </ul>
+    </article>
+
+    <article>
+      <h3>3) Covered Call</h3>
+      <p><strong>Structure:</strong> Short call(s) covering 100% of shares.</p>
+      <p><strong>Objective:</strong> Generate premium income by selling upside above the strike.</p>
+      <p><strong>When to use:</strong></p>
+      <ul>
+        <li>Client wants to monetize volatility and generate cash flow</li>
+        <li>Advisor expects modest returns or range-bound behavior over the horizon</li>
+        <li>Client is comfortable selling upside above a defined level</li>
+      </ul>
+      <p><strong>Trade-offs:</strong></p>
+      <ul>
+        <li>Upside is capped above the call strike</li>
+        <li>Downside exposure remains largely intact (premium provides limited cushion)</li>
+        <li>Assignment and early exercise risk may arise, especially around dividends</li>
+      </ul>
+    </article>
+
+    <article>
+      <h3>4) Partial Covered Call</h3>
+      <p><strong>Structure:</strong> Short call(s) covering less than 100% of shares.</p>
+      <p><strong>Objective:</strong> Generate income while maintaining partial uncapped upside.</p>
+      <p><strong>When to use:</strong></p>
+      <ul>
+        <li>Client wants income but does not want to fully cap upside</li>
+        <li>Advisor is testing an overlay with limited notional</li>
+      </ul>
+      <p><strong>Trade-offs:</strong></p>
+      <ul>
+        <li>Only covered shares are capped; uncovered shares participate fully</li>
+        <li>Income is lower than a full covered call program</li>
+      </ul>
+    </article>
+
+    <article>
+      <h3>5) Protective Put</h3>
+      <p><strong>Structure:</strong> Long put(s) only.</p>
+      <p><strong>Objective:</strong> Downside protection without capping upside.</p>
+      <p><strong>When to use:</strong></p>
+      <ul>
+        <li>Client wants a defined downside floor but wants to keep full upside</li>
+        <li>Advisor expects higher upside potential and prefers not to sell calls</li>
+        <li>Client has high risk aversion to large drawdowns</li>
+      </ul>
+      <p><strong>Trade-offs:</strong></p>
+      <ul>
+        <li>Protection requires paying premium (net debit)</li>
+        <li>In high volatility regimes, puts can be expensive</li>
+        <li>Tax rules (including constructive sale considerations) may be relevant depending on degree of protection</li>
+      </ul>
+    </article>
+
+    <article>
+      <h3>6) Reverse Collar</h3>
+      <p><strong>Structure:</strong> Short put plus long call.</p>
+      <p><strong>Objective:</strong> Increase upside participation while accepting downside commitment below the put strike.</p>
+      <p><strong>When to use:</strong></p>
+      <ul>
+        <li>Client is bullish and willing to add exposure on declines (or accept equivalent downside risk)</li>
+        <li>Advisor wants to finance call exposure by selling puts</li>
+      </ul>
+      <p><strong>Trade-offs:</strong></p>
+      <ul>
+        <li>Short put can create large losses in severe drawdowns</li>
+        <li>Margin and liquidity considerations may apply</li>
+        <li>Risk profile can resemble leveraged equity exposure below the put strike</li>
+      </ul>
+    </article>
+
+    <article>
+      <h3>7) Sequential Collar Overlay</h3>
+      <p><strong>Structure:</strong> Multiple collars across different expirations (time-staggered layers).</p>
+      <p><strong>Objective:</strong> Implement a protection program across time, reducing timing and roll risk.</p>
+      <p><strong>When to use:</strong></p>
+      <ul>
+        <li>Client wants consistent protection over multiple horizons</li>
+        <li>Advisor is managing known liquidity dates or restriction windows</li>
+        <li>Program approach is preferred to single-trade timing</li>
+      </ul>
+      <p><strong>Trade-offs:</strong></p>
+      <ul>
+        <li>More legs increase operational complexity</li>
+        <li>Layer interactions can be non-intuitive without ladder visualization</li>
+        <li>Rolling or laddering may change exposure through time as layers expire</li>
+      </ul>
+    </article>
+
+    <article>
+      <h3>8) Sequential Covered Call</h3>
+      <p><strong>Structure:</strong> Multiple covered calls across expirations.</p>
+      <p><strong>Objective:</strong> Create a repeated income program with staggered maturities.</p>
+      <p><strong>When to use:</strong></p>
+      <ul>
+        <li>Client wants ongoing premium collection with reduced expiration concentration</li>
+        <li>Advisor wants a smoother “income through time” profile</li>
+      </ul>
+      <p><strong>Trade-offs:</strong></p>
+      <ul>
+        <li>Upside caps can vary across horizons</li>
+        <li>Assignment risk exists at multiple dates</li>
+        <li>Income is path-dependent and varies with volatility and spot level</li>
+      </ul>
+    </article>
+
+    <article>
+      <h3>9) Partial Sequential Covered Call</h3>
+      <p><strong>Structure:</strong> Sequential covered calls with partial coverage.</p>
+      <p><strong>Objective:</strong> Generate income while maintaining partial uncapped upside across time.</p>
+      <p><strong>When to use:</strong></p>
+      <ul>
+        <li>Client wants an income program but prefers to keep meaningful upside uncapped</li>
+        <li>Advisor is building an overlay gradually or managing client constraints</li>
+      </ul>
+      <p><strong>Trade-offs:</strong></p>
+      <ul>
+        <li>Income is lower than full coverage</li>
+        <li>Outcome variability increases because uncovered shares dominate in large moves</li>
+      </ul>
+    </article>
+
+    <article>
+      <h3>10) Custom Strategy</h3>
+      <p><strong>Structure:</strong> Any multi-leg combination not matching the standard templates.</p>
+      <p><strong>Objective:</strong> Support bespoke overlays (e.g., spreads, ratios, complex hedges, or program constructs).</p>
+      <p><strong>When to use:</strong></p>
+      <ul>
+        <li>Advisor is implementing a non-standard risk shape</li>
+        <li>Client constraints require customization beyond standard overlays</li>
+      </ul>
+      <p><strong>Trade-offs:</strong></p>
+      <ul>
+        <li>Interpretation requires more diligence: confirm payoff and exposures carefully</li>
+        <li>Tax and exercise considerations may be more complex</li>
+      </ul>
+    </article>
+
+    <article>
+      <h3>11) Strategy detection (automatic classification)</h3>
+      <p>
+        Strategy detection is automatic and based on leg structure and coverage. The app uses the combination of calls,
+        puts, long/short sides, and coverage ratios relative to shares held to label the overlay. If the structure does
+        not match a standard template, the report will classify it as Custom Strategy.
+      </p>
+      <p>
+        Best practice: always validate classification using the leg schedule and payoff chart. Classification is a
+        communication aid; the economic reality is determined by the legs entered.
+      </p>
+    </article>
+  </section>
+
+  <section id="tax-considerations">
+    <h2>Tax Considerations</h2>
+    <p>
+      The app includes a tax impact summary and rule-based warnings that are designed to highlight common issues for
+      concentrated positions and option overlays. This section explains what the app is doing and how to interpret those
+      outputs.
+    </p>
+
+    <h3>Tax estimates: what they represent</h3>
+    <p>
+      The tax impact section provides pre-tax and after-tax estimates using the tax rates you input (STCG, LTCG, and
+      state). These are scenario calculations intended to help compare overlays under a consistent assumption set.
+    </p>
+    <p>
+      Tax outcomes in practice depend on facts not captured in the app (account type, exact holding periods, wash sale
+      interactions, dividend characterization, and other taxpayer-specific factors). Use the tax summary as a decision
+      support and communication aid rather than a definitive tax calculation.
+    </p>
+
+    <h3>Section 1259 constructive sale warning</h3>
+    <p>
+      Section 1259 of the Internal Revenue Code addresses “constructive sales” of certain appreciated financial positions.
+      In simplified terms, if a taxpayer effectively eliminates substantially all risk of loss and opportunity for gain in
+      an appreciated position through certain transactions, the tax law may treat that as if the position was sold.
+    </p>
+    <p>
+      Why this matters for overlays: a deeply protective put (especially combined with other components) can, in some
+      circumstances, create an exposure profile that resembles a sale or near-sale, potentially triggering constructive
+      sale analysis.
+    </p>
+    <p>
+      How the app flags it: the app applies a <strong>constructive sale threshold setting</strong> to detect situations
+      where downside protection may be sufficiently tight to warrant review. When triggered, the PDF includes a warning
+      to prompt further tax analysis.
+    </p>
+    <p>
+      Practical guidance:
+    </p>
+    <ul>
+      <li>Use the warning as an escalation flag for tax review, especially on large appreciated positions.</li>
+      <li>Consider the combined effect of put strike, maturity, and overall overlay structure.</li>
+      <li>Document rationale and review in the client file when protection is tight.</li>
+    </ul>
+
+    <h3>Qualified Covered Call (QCC) warning</h3>
+    <p>
+      Qualified Covered Call rules are relevant because certain covered call positions can affect the holding period and
+      tax treatment of the underlying shares and may interact with constructive sale concepts.
+    </p>
+    <p>
+      How the app flags it: the app uses <strong>QCC threshold settings</strong> based on:
+    </p>
+    <ul>
+      <li><strong>In-the-money percentage (ITM%).</strong> How far in-the-money the call strike is relative to the stock price.</li>
+      <li><strong>Days to expiration (DTE).</strong> Time remaining to expiration.</li>
+    </ul>
+    <p>
+      When calls are too deep in-the-money or have other characteristics outside configured thresholds, the PDF flags a
+      QCC-related warning as a prompt to review.
+    </p>
+    <p>
+      Practical guidance:
+    </p>
+    <ul>
+      <li>Use the warning to review whether the call is expected to be treated as qualified.</li>
+      <li>In client-facing communication, describe the trade-off between income and tax complexity.</li>
+      <li>For dividend-paying stocks, pay attention to early exercise and assignment risk, which can change realized outcomes.</li>
+    </ul>
+
+    <h3>How the app applies taxes in scenarios</h3>
+    <p>
+      The report’s scenario tables compare pre-tax and after-tax estimates using the provided tax rates. Typical mechanics:
+    </p>
+    <ul>
+      <li>
+        <p>
+          <strong>Stock component.</strong> Gains or losses relative to cost basis are estimated under each scenario price.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Option premium.</strong> The premium you enter contributes to net outcomes. Tax character of option gains
+          can vary by circumstance; the report treats tax rates as scenario inputs rather than asserting definitive
+          character.
+        </p>
+      </li>
+      <li>
+        <p>
+          <strong>Aggregation.</strong> The app presents aggregate after-tax outcomes based on the configured tax rates to
+          support comparisons across strategy variants.
+        </p>
+      </li>
+    </ul>
+
+    <h3>Key takeaways for advisors</h3>
+    <ul>
+      <li>Tax outputs are scenario-based and depend on the rates you enter.</li>
+      <li>Warnings are mechanical thresholds intended to prompt review.</li>
+      <li>For large appreciated positions, treat constructive sale and QCC flags as high-priority review items.</li>
+    </ul>
+  </section>
+
+  <section id="settings-reference">
+    <h2>Settings Reference</h2>
+    <p>
+      Settings control how the app interprets certain rule-based warnings and how it renders time-related outputs. These
+      settings do not change the basic payoff mechanics of the option legs entered.
+    </p>
+
+    <h3>Constructive sale threshold</h3>
+    <p>
+      Controls when the app flags a Section 1259 constructive sale warning. Conceptually, this threshold is tied to how
+      much downside risk is removed by protective structures (typically long puts). Tighter protection increases the
+      likelihood of triggering a warning.
+    </p>
+
+    <h3>Qualified Covered Call (QCC) thresholds</h3>
+    <p>
+      Controls when the app flags a potential QCC warning based on call moneyness and time to expiration.
+    </p>
+    <ul>
+      <li><strong>ITM% threshold.</strong> Triggers warnings when the call strike is too far in-the-money relative to spot.</li>
+      <li><strong>DTE threshold.</strong> Triggers warnings based on days remaining to expiration.</li>
+    </ul>
+
+    <h3>Timezone</h3>
+    <p>
+      Controls timezone-aware timestamps in PDFs (default Pacific). This setting affects report timestamps and time
+      displays in schedules and disclosures.
+    </p>
+
+    <h3>Dividend yield override</h3>
+    <p>
+      If enabled, uses the provided dividend yield instead of the default market reference for Black-Scholes calculations.
+      Dividend yield affects Greeks, probability, and early exercise discussion.
+    </p>
+
+    <h3>Stock price override</h3>
+    <p>
+      If enabled, uses the provided stock price as the reference spot for calculations. Use for scenario runs or to align
+      reports with a specific pricing reference.
+    </p>
+
+    <h3>Tax rate settings (STCG, LTCG, State)</h3>
+    <p>
+      These inputs control the after-tax estimates in the report. The app defaults to 37% STCG, 20% LTCG, and 5% state,
+      but you can configure them to match your scenario assumptions.
+    </p>
+  </section>
+
+  <section id="glossary">
+    <h2>Glossary of Terms</h2>
+    <dl>
+      <dt>American-style option</dt>
+      <dd>An option that can be exercised before expiration (common for equity options).</dd>
+
+      <dt>Assignment</dt>
+      <dd>When a short option position is exercised by the holder, creating an obligation for the short party.</dd>
+
+      <dt>Breakeven</dt>
+      <dd>The underlying price at which the overall strategy’s profit or loss is approximately zero, incorporating premiums.</dd>
+
+      <dt>Call option</dt>
+      <dd>An option giving the holder the right (not obligation) to buy the underlying at the strike price by expiration.</dd>
+
+      <dt>Collar</dt>
+      <dd>Long put plus short call used to create a downside floor and upside cap for a stock position.</dd>
+
+      <dt>Constructive sale (Section 1259)</dt>
+      <dd>A tax concept where certain transactions can cause an appreciated position to be treated as sold for tax purposes.</dd>
+
+      <dt>Continuous dividend yield</dt>
+      <dd>A modeling assumption that treats dividends as a continuous yield rather than discrete payments.</dd>
+
+      <dt>Coverage ratio</dt>
+      <dd>The proportion of shares effectively covered by option contracts relative to shares held.</dd>
+
+      <dt>Delta</dt>
+      <dd>Approximate change in option value for a small change in underlying price.</dd>
+
+      <dt>Days to expiration (DTE)</dt>
+      <dd>Number of calendar days remaining until the option expires.</dd>
+
+      <dt>Gamma</dt>
+      <dd>Rate of change of delta as the underlying price changes; measures convexity.</dd>
+
+      <dt>Implied volatility (IV)</dt>
+      <dd>The volatility input that makes a model price match an observed option premium.</dd>
+
+      <dt>In-the-money (ITM)</dt>
+      <dd>For calls: stock price above strike. For puts: stock price below strike.</dd>
+
+      <dt>Kink</dt>
+      <dd>A point in the payoff curve (often at a strike) where the slope changes due to option payoff structure.</dd>
+
+      <dt>Long option</dt>
+      <dd>A purchased option position with the right to exercise.</dd>
+
+      <dt>Put option</dt>
+      <dd>An option giving the holder the right (not obligation) to sell the underlying at the strike price by expiration.</dd>
+
+      <dt>Qualified Covered Call (QCC)</dt>
+      <dd>A covered call meeting certain criteria under tax rules, relevant to holding period and related considerations.</dd>
+
+      <dt>Risk-free rate</dt>
+      <dd>An interest rate used in option modeling, derived here from the US Treasury yield curve by maturity interpolation.</dd>
+
+      <dt>Risk-neutral probability</dt>
+      <dd>A probability measure consistent with option pricing assumptions; not a forecast of realized outcomes.</dd>
+
+      <dt>Sequential overlay</dt>
+      <dd>A multi-layer options program using staggered expirations to distribute exposure across time.</dd>
+
+      <dt>Short option</dt>
+      <dd>A sold option position that creates an obligation if exercised by the holder.</dd>
+
+      <dt>Theta</dt>
+      <dd>Sensitivity of option value to time passing; reported as daily decay.</dd>
+
+      <dt>Treasury yield curve</dt>
+      <dd>The term structure of US Treasury yields across maturities, used to derive maturity-consistent risk-free rates.</dd>
+
+      <dt>Vega</dt>
+      <dd>Sensitivity of option value to changes in implied volatility; reported per 1% volatility change.</dd>
+    </dl>
+  </section>
+
+  <section id="faq-tips">
+    <h2>FAQ / Tips</h2>
+
+    <h3>What should I enter for premiums if I have bid-ask spreads?</h3>
+    <p>
+      Use the premium that reflects your intended execution assumption. For executed trades, use the executed premium.
+      For recommendations, use mid or a conservative executable level, but keep that convention consistent across legs.
+    </p>
+
+    <h3>Why do payoff results differ from a brokerage “strategy P&amp;L” screen?</h3>
+    <p>
+      Brokerage screens may use their own modeling assumptions, discrete dividend handling, or different implied
+      volatility inputs. This app’s payoff uses your entered premiums; Greeks and probabilities use Black-Scholes with
+      continuous dividend yield and a Treasury-curve-derived risk-free rate.
+    </p>
+
+    <h3>Do probabilities predict what will happen?</h3>
+    <p>
+      No. The probability section translates implied volatility and time to expiration into standardized risk-neutral
+      probabilities. Use it to compare strike choices and understand how “far” strikes are in volatility terms.
+    </p>
+
+    <h3>How should I interpret a constructive sale or QCC warning?</h3>
+    <p>
+      Treat warnings as prompts for review. They are threshold-based and intended to surface common issues that may merit
+      deeper analysis for large appreciated positions or specific client circumstances.
+    </p>
+
+    <h3>What are best practices for building a client-facing report?</h3>
+    <ul>
+      <li>Use a consistent reference price (spot override) aligned to your recommendation or execution timestamp.</li>
+      <li>Confirm coverage ratios match the client’s share count and contract sizing.</li>
+      <li>Use scenario tables to frame outcomes at meaningful levels (e.g., current price, put strike, call strike).</li>
+      <li>For dividend payers, review early exercise and assignment considerations.</li>
+      <li>Document tax warnings and escalation steps in your workflow when triggered.</li>
+    </ul>
+
+    <h3>How should I use the app for sequential strategies?</h3>
+    <ul>
+      <li>Use staggered expirations to reduce timing concentration and align with known windows.</li>
+      <li>Review the ladder chart to ensure strike levels are coherent across horizons.</li>
+      <li>Use the rolloff table to understand how protection or income changes as layers expire.</li>
+      <li>Focus client discussion on horizon-by-horizon outcomes and program intent.</li>
+    </ul>
+
+    <h3>Does the app store any client data?</h3>
+    <p>
+      No. The app is stateless and does not persist inputs, results, or PII. PDFs reflect the data entered in the current
+      session and include timezone-aware timestamps.
+    </p>
+
+    <h3>What if the strategy is classified as Custom Strategy but I expected a standard label?</h3>
+    <p>
+      Confirm leg inputs (type, side, strike, expiration, contracts) and coverage ratios. If the legs deviate from a
+      standard template (e.g., ratios, mixed expirations, additional legs), classification may fall back to Custom
+      Strategy. The payoff chart and leg schedule remain the primary economic truth.
+    </p>
+
+    <h3>How can I validate results internally?</h3>
+    <ul>
+      <li>Export the CSV and reconcile key fields (premium, strikes, expirations, coverage).</li>
+      <li>Cross-check per-leg Greeks against an external tool using the same IV and rate inputs.</li>
+      <li>Confirm the Treasury curve and interpolation are reasonable for the expirations used.</li>
+    </ul>
+  </section>
+
+  <footer>
+    <p>
+      For internal governance: treat this guide and the generated PDFs as decision-support materials. Always review
+      strategy economics, operational constraints, and tax implications in the context of client-specific facts and your
+      firm’s policies before implementation.
+    </p>
+  </footer>
+</section>

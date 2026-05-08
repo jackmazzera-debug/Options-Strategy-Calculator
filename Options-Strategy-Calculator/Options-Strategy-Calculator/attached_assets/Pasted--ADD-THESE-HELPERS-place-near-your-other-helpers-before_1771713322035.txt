@@ -1,0 +1,185 @@
+# ADD THESE HELPERS (place near your other helpers, before chart generation)
+
+def _linspace(a, b, n):
+    if n <= 1:
+        return [float(a)]
+    step = (b - a) / (n - 1)
+    return [a + i * step for i in range(n)]
+
+
+def _overlay_pl_at_expiration(legs, S):
+    """
+    Options-only P&L at expiration including premiums.
+    Uses leg fields as present in your PDF payload:
+      option_type: "call"/"put"
+      side: "long"/"short"
+      strike: number
+      contracts: number
+      premium: per-share premium
+    """
+    total = 0.0
+    for leg in legs or []:
+        opt_type = str(leg.get("option_type", "")).lower()
+        side = str(leg.get("side", "")).lower()
+        K = float(leg.get("strike") or 0.0)
+        contracts = float(leg.get("contracts") or 0.0)
+        prem = float(leg.get("premium") or 0.0)
+
+        if opt_type == "call":
+            intrinsic = max(S - K, 0.0)
+        elif opt_type == "put":
+            intrinsic = max(K - S, 0.0)
+        else:
+            continue
+
+        sign = 1.0 if side == "long" else -1.0
+        # Long: intrinsic - prem; Short: prem - intrinsic
+        total += sign * (intrinsic - prem) * contracts * CONTRACT_MULTIPLIER
+
+    return total
+
+
+def _underlying_pl_from_cost_basis(S, cost_basis_per_share, shares):
+    cb = float(cost_basis_per_share or 0.0)
+    sh = float(shares or 0.0)
+    return (S - cb) * sh
+
+
+def _build_payoff_series_for_chart(S0, cost_basis_per_share, shares, legs, iv, dte, N=240):
+    """
+    Builds x, underlying_only_y, overlay_y, total_y using kink-aware x-range.
+    Ensures all strikes appear as exact x points and that collar strikes are on-chart.
+    """
+    strat_type, breakpoints = _classify_strategy(legs or [])
+
+    # Expected move width is only a baseline; collar logic overrides with exact kink placement.
+    EM = _estimate_expected_move(float(S0), float(iv or 0.30), float(dte or 30.0))
+    R_base = _choose_range_width(float(S0), EM)
+
+    if breakpoints:
+        x_min, x_max = _choose_x_range(strat_type, float(S0), breakpoints, R_base)
+    else:
+        x_min, x_max = _choose_x_range("NO_KINK", float(S0), [], R_base)
+
+    x_min, x_max = _apply_guardrails(x_min, x_max, float(S0), breakpoints)
+
+    # Build x grid and force exact kink points
+    base = _linspace(x_min, x_max, N)
+    x = sorted(set([float(v) for v in (base + breakpoints + [x_min, x_max])]))
+
+    underlying_y = []
+    overlay_y = []
+    total_y = []
+
+    for px in x:
+        u = _underlying_pl_from_cost_basis(px, cost_basis_per_share, shares)
+        o = _overlay_pl_at_expiration(legs, px)
+        underlying_y.append(u)
+        overlay_y.append(o)
+        total_y.append(u + o)
+
+    return x, underlying_y, overlay_y, total_y, x_min, x_max, breakpoints
+
+
+# MODIFY _set_smart_axes OR STOP USING IT
+# You can keep it for other charts, but the two option charts below should not rely on interpolation anymore.
+
+
+def _generate_position_chart(
+    grid, S, cost_basis, shares, filename,
+    strategy_type="Custom Strategy", scenario_analysis=None,
+    legs=None, iv=0.30, dte=30.0
+):
+    # Build series directly from legs so kinks are guaranteed
+    prices, underlying, strategy_overlay, combined, x_min, x_max, breakpoints = _build_payoff_series_for_chart(
+        S0=S,
+        cost_basis_per_share=cost_basis,
+        shares=shares,
+        legs=legs or [],
+        iv=iv,
+        dte=dte,
+        N=260
+    )
+
+    _chart_style()
+    fig, ax = plt.subplots(figsize=(7, 3.8))
+    fig.patch.set_facecolor('white')
+    ax.set_facecolor('white')
+
+    ax.fill_between(prices, 0, combined, where=[c >= 0 for c in combined],
+                    alpha=0.08, color=GREEN, interpolate=True)
+    ax.fill_between(prices, 0, combined, where=[c < 0 for c in combined],
+                    alpha=0.08, color=RED, interpolate=True)
+
+    ax.plot(prices, underlying, label='Underlying Only', color=SLATE_400,
+            linewidth=1.2, linestyle='--', alpha=0.7)
+
+    combined_label = _strategy_chart_label(strategy_type)
+    ax.plot(prices, combined, label=combined_label, color=BLUE, linewidth=2.2)
+
+    ax.axhline(y=0, color=SLATE_400, linewidth=0.5, alpha=0.5)
+    ax.axvline(x=S, color=RED, linewidth=1, linestyle=':',
+               alpha=0.6, label=f'Current ${S:,.0f}')
+
+    # Force x limits from computed kink-aware range
+    ax.set_xlim(x_min, x_max)
+
+    # Y limits from key points (endpoints + spot + strikes) evaluated exactly, not interpolated
+    key_x = sorted(set([x_min, x_max, float(S)] + [b for b in breakpoints if x_min <= b <= x_max]))
+    key_y = []
+    for kx in key_x:
+        u = _underlying_pl_from_cost_basis(kx, cost_basis, shares)
+        o = _overlay_pl_at_expiration(legs or [], kx)
+        key_y.append(u + o)
+
+    y_lo, y_hi = _choose_y_range(key_y)
+    ax.set_ylim(y_lo, y_hi)
+
+    ax.set_xlabel('Stock Price at Expiration', fontsize=8.5, color=SLATE_600, labelpad=8)
+    ax.set_ylabel('Total P&L ($)', fontsize=8.5, color=SLATE_600, labelpad=8)
+    ax.set_title('Total P&L at Expiration (From Cost Basis)', fontsize=11, fontweight='bold',
+                 color=NAVY, pad=10)
+
+    _finalize_chart(fig, ax, filename)
+
+
+def _generate_strategy_chart(
+    grid, S, filename,
+    strategy_type="Custom Strategy", scenario_analysis=None,
+    legs=None, iv=0.30, dte=30.0
+):
+    # Build series directly from legs so kink renders even if original grid was clipped
+    prices, underlying_y_unused, strategy, total_y_unused, x_min, x_max, breakpoints = _build_payoff_series_for_chart(
+        S0=S,
+        cost_basis_per_share=0.0,   # not used for overlay-only chart
+        shares=0.0,                 # not used for overlay-only chart
+        legs=legs or [],
+        iv=iv,
+        dte=dte,
+        N=260
+    )
+
+    _chart_style()
+    fig, ax = plt.subplots(figsize=(7, 3.8))
+    fig.patch.set_facecolor('white')
+    ax.set_facecolor('white')
+
+    ax.fill_between(prices, 0, strategy, where=[s >= 0 for s in strategy],
+                    alpha=0.08, color=GREEN, interpolate=True)
+    ax.fill_between(prices, 0, strategy, where=[s < 0 for s in strategy],
+                    alpha=0.08, color=RED, interpolate=True)
+
+    ax.plot(prices, strategy, label="Options Overlay P&L", color='#7c3aed', linewidth=2.2)
+
+    ax.axhline(y=0, color=SLATE_400, linewidth=0.5, alpha=0.5)
+    ax.axvline(x=S, color=RED, linewidth=1, linestyle=':',
+               alpha=0.6, label=f'Current ${S:,.0f}')
+
+    ax.set_xlim(x_min, x_max)
+
+    key_x = sorted(set([x_min, x_max, float(S)] + [b for b in breakpoints if x_min <= b <= x_max]))
+    key_y = [_overlay_pl_at_expiration(legs or [], kx) for kx in key_x]
+    y_lo, y_hi = _choose_y_range(key_y)
+    ax.set_ylim(y_lo, y_hi)
+
+    ax.set_xlabel('Stock Price at Expiration', fontsize=8.5,_

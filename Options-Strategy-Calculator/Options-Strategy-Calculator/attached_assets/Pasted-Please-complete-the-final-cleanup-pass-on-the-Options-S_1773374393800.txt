@@ -1,0 +1,289 @@
+Please complete the final cleanup pass on the Options Strategy Calculator. The core option math now looks substantially improved, including true T = 0 maturity handling and corrected sequential interim-horizon valuation. The remaining issues are mostly reliability, import architecture, and a few cleanup items that should be resolved before the app is treated as fully validated.
+
+Objective
+
+Finish the last validation-blocking items so that:
+
+the full compute pipeline is import-safe and testable offline,
+
+probability outputs are clean by construction,
+
+legacy simplified exposure metrics do not leak into user-facing outputs,
+
+core math and reporting can be certified as internally consistent.
+
+Final remaining issues
+
+Remove hard import dependency on yfinance from the core compute path
+
+Problem:
+compute_options() still depends on server.services.market_data, and market_data.py still imports yfinance at module load. This causes offline/unit-test failures unrelated to core math.
+
+Current issue:
+A test that exercises compute_options() can fail before any business logic runs simply because yfinance is unavailable in the environment.
+
+Required fix:
+Refactor so that core pricing and compute modules can be imported and tested without requiring yfinance or any external market-data package.
+
+Preferred implementation:
+
+move import yfinance as yf inside the specific fetch functions that actually need it, or
+
+isolate all external market-data access into a separate adapter/service layer, and
+
+ensure compute.py, pricing.py, sequential compute, payoff logic, and reporting logic do not hard-require the market-data adapter at import time
+
+Requirements:
+
+importing core compute modules must not fail if yfinance is missing
+
+unit tests for math/valuation must run offline
+
+optional market-data functionality can fail gracefully with a controlled error only when explicitly invoked
+
+Preferred architecture:
+
+pure compute layer
+
+optional market-data provider layer
+
+application/orchestration layer that wires them together
+
+Acceptance standard:
+
+full math test suite passes in an environment without yfinance
+
+compute_options() and related pure compute paths import cleanly offline
+
+Decouple structural logic from market-data retrieval
+
+Problem:
+Even beyond the yfinance import, some core structural or validation flows appear to touch market-data paths too early.
+
+Why this matters:
+Basic structure validation, payoff computation, unsupported-case handling, and tests should not require treasury curve or market-data retrieval unless those values are actually needed and unavailable from inputs.
+
+Required fix:
+Audit compute_options() and related entry points so that:
+
+structure validation happens first
+
+unsupported/suppressed metrics can short-circuit before external data access
+
+market data is only requested when necessary for a metric actually being computed
+
+if rates/IV/spot are already provided, no external fetch should be required for core math
+
+Need explicit separation between:
+
+required inputs for pure payoff math
+
+optional enrichments from market data
+
+unsupported analytics for mixed or invalid structures
+
+Acceptance standard:
+A mixed-expiration or unsupported structure should not fail because of market-data imports if the app is only trying to return structural or suppressed outputs.
+
+Remove probability renormalization unless it is truly only numerical-noise cleanup
+
+Problem:
+The probability engine now uses a single coherent volatility input, which is good, but it still contains a renormalization step that redistributes residual probability back across zones.
+
+Why this should be cleaned up:
+If the zones are built from one internally consistent CDF partition, the probabilities should already sum to 1 within floating-point tolerance. Renormalization should not be needed except possibly as a tiny tolerance-level cleanup.
+
+Required fix:
+Refactor zone probability calculations so they are mutually exclusive and exhaustive by construction.
+
+For example:
+
+below lower strike = P(S <= K1)
+
+between strikes = P(K1 < S < K2)
+
+above upper strike = P(S >= K2)
+
+Requirements:
+
+raw probabilities should sum to 1 within tight tolerance before any adjustment
+
+if any cleanup remains, it must be:
+
+documented,
+
+only for floating-point noise,
+
+bounded by a very small tolerance,
+
+not a structural redistribution step
+
+Implementation preference:
+Use exact partition math from a single CDF and avoid post-hoc reallocation.
+
+Acceptance standard:
+
+probability zones sum to approximately 1 without meaningful renormalization
+
+any remaining adjustment is negligible and explicitly documented
+
+Deprecate or fully hide legacy uncovered_shares from user-facing paths
+
+Problem:
+Directional exposure metrics now exist, but the backend still computes a simplified uncovered_shares metric that can be misleading for asymmetric structures.
+
+Required fix:
+Keep directional metrics as the canonical exposure outputs:
+
+call-covered shares
+
+put-protected shares
+
+fully collared shares
+
+upside-open shares
+
+downside-unprotected shares
+
+Do one of the following:
+Option A, preferred:
+
+remove uncovered_shares from user-facing payloads and UI/reporting entirely
+
+Option B:
+
+keep it only for backward compatibility internally
+
+clearly mark it deprecated
+
+ensure no UI, export, PDF, summary card, or chart annotation uses it
+
+Need a pass through:
+
+API response models
+
+frontend summary cards
+
+PDF generation
+
+export payloads
+
+tests
+
+Acceptance standard:
+No user-facing report should rely on uncovered_shares where directional metrics are more accurate.
+
+Final consistency check between backend outputs and user-facing reporting
+
+Problem:
+Now that core math is improved, the last risk is mismatch between backend canonical values and what charts/reports actually display.
+
+Required fix:
+Perform a final reconciliation pass so that:
+
+charts
+
+tables
+
+summary cards
+
+PDF outputs
+
+export outputs
+
+all consume the same canonical backend economics and do not recompute their own approximations.
+
+Specifically verify:
+
+maturity boundary outputs reconcile across all views
+
+sequential horizon outputs reconcile across all views
+
+directional coverage metrics shown in reports match backend values
+
+suppressed/unsupported metrics are consistently hidden or labeled
+
+Acceptance standard:
+The same scenario run should produce matching values across backend calculation output, chart points, summary cards, and PDF/reporting.
+
+Testing requirements
+
+Please add or update tests for the final pass.
+
+Offline / import tests
+
+importing core compute modules without yfinance installed
+
+running valuation tests offline without external data packages
+
+compute entry points do not fail at import time because of market-data dependencies
+
+Structural short-circuit tests
+
+unsupported/mixed-expiration cases can return suppressed metrics without requiring market data
+
+validation errors surface before optional data fetches where appropriate
+
+Probability tests
+
+raw zone probabilities sum to 1 within tight tolerance
+
+no structural renormalization needed
+
+edge cases with low vol / high vol / deep ITM / deep OTM still behave correctly
+
+Reporting consistency tests
+
+directional coverage metrics used in reports/PDFs
+
+legacy uncovered_shares not used in user-facing outputs
+
+backend scenario values reconcile with displayed chart/report values
+
+maturity T = 0 results reconcile across all output surfaces
+
+Requested deliverables
+
+Please provide:
+
+A summary of what was changed to make the compute path import-safe offline.
+
+A note confirming whether yfinance is now fully isolated from pure compute modules.
+
+A summary of probability-zone cleanup and whether renormalization was removed.
+
+A note confirming whether uncovered_shares is deprecated or fully removed from user-facing outputs.
+
+A reporting consistency summary showing backend values reconcile with UI/PDF/export values.
+
+A final offline test summary.
+
+Implementation preferences
+
+Keep pure compute code dependency-light.
+
+Prefer explicit architectural separation over patching around imports.
+
+Prefer exact probability partitions over cosmetic normalization.
+
+Prefer hiding deprecated simplified metrics over keeping them visible.
+
+Ensure all user-facing outputs are sourced from canonical backend calculations.
+
+Acceptance standard
+
+I want to be able to say the following with confidence:
+
+the core option math is correct,
+
+expiry and horizon handling are correct,
+
+the calculator is testable offline,
+
+probability outputs are clean and coherent,
+
+user-facing exposure metrics are not misleading,
+
+charts, summaries, and PDFs reconcile to the same backend engine.
+
+Do not spend time on UI polish unless these final reliability and consistency items are completed first.

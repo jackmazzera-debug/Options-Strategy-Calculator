@@ -1,0 +1,257 @@
+PSEUDOCODE SPEC: Option Strategy Payoff Chart Formatting (kink-aware x-range + y-range)
+
+GOAL
+- Always render payoff charts so all kinks (slope changes) appear exactly.
+- For a collar (put + call with distinct strikes): ensure BOTH kinks are on-chart and positioned at ~25% and ~75% of the x-axis span.
+- For a single-leg overlay (protective put, covered call, long call, long put, etc with ONE kink): ensure the kink is positioned ~25% in from the relevant side:
+  - Put overlay kink: 25% from LEFT edge
+  - Call overlay kink: 25% from RIGHT edge
+- Include every kink x-value explicitly in the sampled x-grid so the plotted polyline passes through them precisely.
+- Scale y-axis based on payoff values at endpoints + kinks + spot.
+
+ASSUMPTIONS
+- X axis is underlying price at expiration: x = S (price level).
+- You can compute payoff(strategy, S) as total P/L or total payoff. Either works; scaling logic is identical.
+- Inputs available: S0 (spot), IV (implied vol decimal), DTE (days to expiration), legs[].
+
+DATA MODEL (minimal, adapt field names as needed)
+leg:
+  type: "CALL" or "PUT"
+  side: "LONG" or "SHORT"
+  strike: number
+  qty: number            // contracts, can be fractional
+  premium: number        // per share premium paid/received (optional if payoff already includes it)
+  multiplier: number     // usually 100; default 100
+  // if you already store netPremium separately, ignore premium here.
+
+TOP LEVEL FUNCTION
+function buildPayoffChart(strategy):
+  inputs: strategy { S0, IV, DTE, legs[] }
+  outputs: { x[], y[], xMin, xMax, yMin, yMax, breakpoints[] }
+
+  breakpoints = getBreakpoints(strategy.legs)          // sorted unique strikes
+  kinkCount = length(breakpoints)
+
+  // 1) classify strategy for axis rules
+  stratType = classifyStrategy(strategy.legs, breakpoints)
+
+  // 2) choose baseline x-range span R (range width)
+  EM = estimateExpectedMove(strategy.S0, strategy.IV, strategy.DTE)
+  R_base = chooseRangeWidth(strategy.S0, EM)
+
+  // 3) compute xMin/xMax based on kink placement rules
+  (xMin, xMax) = chooseXAxisRange(stratType, strategy.S0, breakpoints, R_base)
+
+  // 4) guardrails: keep xMin positive, ensure spot reasonable, ensure all breakpoints in range
+  (xMin, xMax) = applyGuardrailsAndFitBreakpoints(xMin, xMax, strategy.S0, breakpoints)
+
+  // 5) build x-grid ensuring kink x-values are included exactly
+  x = buildXGrid(xMin, xMax, breakpoints, N=200)
+
+  // 6) compute y values for plotting
+  y = []
+  for each xi in x:
+    y.append( payoff(strategy.legs, xi) )
+
+  // 7) compute yMin/yMax from key points (endpoints + kinks + spot), add padding
+  keyX = uniqueSorted([xMin, xMax, strategy.S0] + breakpoints)
+  keyY = []
+  for each kx in keyX:
+    keyY.append( payoff(strategy.legs, kx) )
+  (yMin, yMax) = chooseYAxisRange(keyY)
+
+  return { x, y, xMin, xMax, yMin, yMax, breakpoints }
+
+-------------------------------------------------------------------------------
+HELPER FUNCTIONS
+-------------------------------------------------------------------------------
+
+function getBreakpoints(legs):
+  strikes = []
+  for each leg in legs:
+    if leg.strike is not null:
+      strikes.append(leg.strike)
+  return uniqueSorted(strikes)
+
+function classifyStrategy(legs, breakpoints):
+  hasPut = any(leg.type == "PUT" for leg in legs)
+  hasCall = any(leg.type == "CALL" for leg in legs)
+
+  // Collar detection: at least one put strike and one call strike AND at least 2 unique strikes.
+  // This intentionally treats classic collar and zero-cost collar the same for chart placement.
+  if hasPut and hasCall and length(breakpoints) >= 2:
+    // If more than 2 breakpoints exist (complex), we still may treat as "MULTI_KINK";
+    // but for standard collar, 2 breakpoints is typical.
+    if length(breakpoints) == 2:
+      return "COLLAR_2KINK"
+    else:
+      return "MULTI_KINK"
+
+  // Single kink overlays
+  if length(breakpoints) == 1 and hasPut and not hasCall:
+    return "PUT_OVERLAY_1KINK"
+  if length(breakpoints) == 1 and hasCall and not hasPut:
+    return "CALL_OVERLAY_1KINK"
+
+  // Fallback for anything else (spreads, multi-exp, ratio, etc.)
+  if length(breakpoints) >= 2:
+    return "MULTI_KINK"
+  return "NO_KINK"
+
+function estimateExpectedMove(S0, IV, DTE):
+  // EM = S0 * IV * sqrt(T)
+  T = max(DTE, 1) / 365.0
+  return S0 * IV * sqrt(T)
+
+function chooseRangeWidth(S0, EM):
+  // Keep charts readable. Increase if you want wider.
+  // 4*EM approximates a broad 2-sigma-ish span if IV is ATM annualized.
+  R1 = 4.0 * EM
+  R2 = 0.40 * S0
+  return max(R1, R2)
+
+function chooseXAxisRange(stratType, S0, breakpoints, R_base):
+  // All rules are expressed as placement constraints of kink(s) within [xMin, xMax].
+  // For collar with 2 kinks, solve exactly for 25% and 75% placements.
+
+  if stratType == "COLLAR_2KINK":
+    Kp = min(breakpoints)    // put strike
+    Kc = max(breakpoints)    // call strike
+    delta = Kc - Kp
+    // Exact solution so Kp is at 25% and Kc at 75%:
+    // Range width R = 2 * (Kc - Kp)
+    R = 2.0 * delta
+    xMin = Kp - 0.5 * delta
+    xMax = Kc + 0.5 * delta
+    return (xMin, xMax)
+
+  if stratType == "PUT_OVERLAY_1KINK":
+    K = breakpoints[0]
+    R = R_base
+    // Put kink at 25% from left: K = xMin + 0.25*R
+    xMin = K - 0.25 * R
+    xMax = xMin + R
+    return (xMin, xMax)
+
+  if stratType == "CALL_OVERLAY_1KINK":
+    K = breakpoints[0]
+    R = R_base
+    // Call kink at 25% from right: K = xMax - 0.25*R
+    xMax = K + 0.25 * R
+    xMin = xMax - R
+    return (xMin, xMax)
+
+  if stratType == "MULTI_KINK":
+    // General case: ensure all breakpoints visible and place "central tendency" reasonably.
+    // Start with min/max breakpoints, then add symmetric padding.
+    Kmin = min(breakpoints)
+    Kmax = max(breakpoints)
+    span = Kmax - Kmin
+
+    // Use at least collar-style width around the outer strikes, but also respect R_base
+    R = max(2.0 * span, R_base)
+
+    // Center the range around midpoint of strikes (or around spot if you prefer)
+    center = (Kmin + Kmax) / 2.0
+    xMin = center - 0.5 * R
+    xMax = center + 0.5 * R
+    return (xMin, xMax)
+
+  if stratType == "NO_KINK":
+    // No strikes available; use spot-centered range.
+    R = R_base
+    xMin = S0 - 0.5 * R
+    xMax = S0 + 0.5 * R
+    return (xMin, xMax)
+
+function applyGuardrailsAndFitBreakpoints(xMin, xMax, S0, breakpoints):
+  // Enforce positive xMin
+  xMin = max(xMin, 0.01)
+  if xMax <= xMin:
+    xMax = xMin * 1.10
+
+  // Ensure spot is not far outside; if it is, re-center around spot while maintaining width
+  R = xMax - xMin
+  if S0 < xMin or S0 > xMax:
+    center = S0
+    xMin = max(center - 0.5 * R, 0.01)
+    xMax = xMin + R
+
+  // Ensure all breakpoints are inside (strictly) the range; expand if needed
+  // Expand multiplicatively to avoid many edge cases.
+  maxIters = 20
+  iter = 0
+  while iter < maxIters:
+    allInside = true
+    for each b in breakpoints:
+      if b <= xMin or b >= xMax:
+        allInside = false
+        break
+    if allInside:
+      break
+
+    // Expand range by 25% about its center
+    center = (xMin + xMax) / 2.0
+    R = (xMax - xMin) * 1.25
+    xMin = max(center - 0.5 * R, 0.01)
+    xMax = center + 0.5 * R
+    iter += 1
+
+  return (xMin, xMax)
+
+function buildXGrid(xMin, xMax, breakpoints, N):
+  // Base grid (even spacing)
+  base = linspace(xMin, xMax, N)        // includes xMin and xMax
+  // Union with breakpoints so kinks are exact vertices
+  allX = uniqueSorted(base + breakpoints + [xMin, xMax])
+  return allX
+
+function payoff(legs, S):
+  // Example P/L payoff at expiration, including premiums (if available).
+  // If your system defines payoff differently, keep the interface but swap the formula.
+
+  total = 0.0
+  for each leg in legs:
+    mult = leg.multiplier if not null else 100.0
+    q = leg.qty
+    sign = +1 if leg.side == "LONG" else -1
+
+    if leg.type == "CALL":
+      intrinsic = max(S - leg.strike, 0.0)
+    else if leg.type == "PUT":
+      intrinsic = max(leg.strike - S, 0.0)
+
+    // Payoff including premium as P/L:
+    // Long: intrinsic - premium; Short: -(intrinsic - premium) = premium - intrinsic
+    // If premium is missing, set premium=0 so the kink geometry still works.
+    prem = leg.premium if not null else 0.0
+    legPL = sign * (intrinsic - prem) * q * mult
+    total += legPL
+
+  return total
+
+function chooseYAxisRange(keyY):
+  ymin = min(keyY)
+  ymax = max(keyY)
+
+  if ymax == ymin:
+    pad = max(1.0, abs(ymax) * 0.05)
+    return (ymin - pad, ymax + pad)
+
+  pad = 0.08 * (ymax - ymin)     // 8% padding
+  return (ymin - pad, ymax + pad)
+
+-------------------------------------------------------------------------------
+NOTES FOR IMPLEMENTATION
+-------------------------------------------------------------------------------
+1) Nonlinear x spacing is NOT required. The kink placement is achieved by solving xMin/xMax.
+2) Always include strikes explicitly in x array; do not rely on dense sampling to hit them.
+3) If your chart library auto-sets axis limits from series, override with computed xMin/xMax and yMin/yMax.
+4) If you plot percent return instead of price:
+   - Convert all K and S0 to return space: x = (S/S0 - 1)
+   - Convert strikes similarly: K_return = (K/S0 - 1)
+   - Apply the exact same kink placement formulas in return space.
+5) If multiple expirations exist:
+   - Either chart each expiration separately (recommended), or treat all strikes as breakpoints (MULTI_KINK) and ensure they all fit.
+
+END SPEC
